@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*$py.class
+*.sqlite3
+*.db
+.env
+.vercel
+node_modules/
+cpanel_hr_dashboard_deploy.zip
