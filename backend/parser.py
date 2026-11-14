@@ -31,25 +31,44 @@ CORE_SKILLS_DB = [
     "Google Analytics", "Copywriting", "B2B Sales", "Cold Calling", "Public Relations",
     
     # Design & Creative
-    "UI/UX Design", "Figma", "Adobe XD", "Photoshop", "Illustrator", "InDesign", "Wireframing", "Prototyping", "Design Systems"
+    "UI/UX Design", "Figma", "Adobe XD", "Photoshop", "Illustrator", "InDesign", "Wireframing", "Prototyping", "Design Systems",
+    
+    # Architecture, Interior Design & Site Supervision
+    "Architecture", "Architectural Design", "AutoCAD", "Revit", "BIM", "SketchUp", "3ds Max", "Lumion", "V-Ray", "Rhino",
+    "ArchiCAD", "Working Drawings", "Elevation Drawings", "Urban Planning", "Landscape Architecture", "Building Codes", "Site Planning",
+    
+    # Interior Design
+    "Interior Design", "Interior Architecture", "Space Planning", "FF&E", "Mood Boards", "Material Selection", "Lighting Design",
+    "Joinery Details", "Furniture Design", "Color Palette", "3D Visualization", "Residential Interiors", "Commercial Interiors", "Fit-out",
+    
+    # Site Supervision & Construction
+    "Site Supervision", "Site Management", "Construction Supervision", "Site Engineer", "Quality Control", "Quality Assurance",
+    "Site Inspections", "Health & Safety", "HSE", "Contractor Coordination", "BOQ", "Bill of Quantities", "Material Inspection",
+    "Daily Progress Report", "Finishing Works", "Structural Execution", "Concrete Works", "Surveying"
 ]
 
 DEGREE_PATTERNS = [
     r"(?i)\b(ph\.?d|doctorate|doctor of philosophy)\b",
-    r"(?i)\b(master(?:'s)?(?:\s+of\s+[A-Za-z\s]+)?|m\.?s\.?|m\.?a\.?|m\.?b\.?a\.?|m\.?tech|m\.?eng|m\.?sc|m\.?com)\b",
-    r"(?i)\b(bachelor(?:'s)?(?:\s+of\s+[A-Za-z\s]+)?|b\.?s\.?|b\.?a\.?|b\.?e\.?|b\.?tech|b\.?com|b\.?ba|b\.?sc)\b",
+    r"(?i)\b(master(?:'s)?(?:\s+of\s+[A-Za-z\s]+)?|m\.?arch|m\.?s\.?|m\.?a\.?|m\.?b\.?a\.?|m\.?tech|m\.?eng|m\.?sc|m\.?com)\b",
+    r"(?i)\b(bachelor(?:'s)?(?:\s+of\s+[A-Za-z\s]+)?|b\.?arch|b\.?s\.?|b\.?a\.?|b\.?e\.?|b\.?tech|b\.?com|b\.?ba|b\.?sc)\b",
     r"(?i)\b(associate(?:'s)?(?:\s+degree)?|diploma)\b",
     r"(?i)\b(high\s+school|secondary\s+school|matriculation|a-levels|o-levels)\b"
 ]
 
 COMMON_JOB_TITLES = [
+    # Architecture, Interior & Construction
+    "Architect", "Senior Architect", "Project Architect", "Architectural Designer", "BIM Architect",
+    "Interior Designer", "Senior Interior Designer", "Interior Architect", "Interior Stylist",
+    "Site Supervisor", "Construction Site Supervisor", "Site Engineer", "Civil Site Supervisor", "Finishing Supervisor",
+    
+    # Software & Tech
     "Software Engineer", "Senior Software Engineer", "Full Stack Developer", "Backend Developer", "Frontend Developer",
-    "Data Scientist", "Data Analyst", "Machine Learning Engineer", "DevOps Engineer", "Cloud Architect",
+    "Data Scientist", "Data Analyst", "Machine Learning Engineer", "DevOps Engineer", "Cloud Architect", "Solutions Architect",
     "Product Manager", "Project Manager", "Scrum Master", "Engineering Manager", "Technical Lead",
     "HR Manager", "Talent Acquisition Specialist", "HR Generalist", "Technical Recruiter", "HR Director",
     "Business Analyst", "Marketing Manager", "Digital Marketer", "SEO Specialist", "Content Writer",
     "UI/UX Designer", "Product Designer", "Graphic Designer", "Financial Analyst", "Accountant",
-    "Operations Manager", "Sales Executive", "Account Executive", "Customer Success Lead", "Executive Assistant"
+    "Operations Manager", "Sales Executive", "Account Executive", "Customer Success Lead"
 ]
 
 WORLD_LANGUAGES = [
@@ -385,63 +404,79 @@ def calculate_match_score(profile: Dict[str, Any]) -> int:
 def detect_profession(text: str, title: str, skills: List[str]) -> str:
     """
     Intelligently classify candidate into a core profession category
-    such as SEO Specialist, Graphic Designer, Backend Developer, Frontend Developer, etc.
+    including Architect, Interior Designer, Site Supervisor, SEO, Graphic Designer, etc.
     """
-    combined = (title + " " + " ".join(skills) + " " + text[:2500]).lower()
+    combined = (title + " " + " ".join(skills) + " " + text[:3000]).lower()
 
-    # 1. SEO & Search Engine Optimization
+    # 1. Site Supervisor / Construction Supervision
+    if any(k in combined for k in ["site supervisor", "site supervision", "construction supervisor", "civil supervisor", "site engineer", "site in-charge", "site execution", "site management", "finishing supervisor"]):
+        return "Site Supervisor"
+
+    # 2. Interior Designer
+    if any(k in combined for k in ["interior designer", "interior design", "interior decorator", "interior styling", "space planning", "ff&e", "fit-out", "furniture design"]):
+        return "Interior Designer"
+
+    # 3. Architect / Architectural Designer
+    if any(k in combined for k in ["architect", "architecture", "b.arch", "m.arch", "architectural designer", "architectural design", "project architect", "architectural drawings", "revit", "bim modeler", "lumion", "sketchup"]):
+        # Disallow software architect if purely construction
+        if not any(k in combined for k in ["cloud architect", "aws certified", "solutions architect", "software architect"]):
+            return "Architect"
+        else:
+            return "Solutions Architect"
+
+    # 4. SEO & Search Engine Optimization
     if any(k in combined for k in ["seo specialist", "search engine optimization", "on-page seo", "off-page seo", "google search console", "semrush", "ahrefs", "backlinks", "keyword research"]):
         return "SEO Specialist"
 
-    # 2. Graphic Design & Creative Arts
+    # 5. Graphic Design & Creative Arts
     if any(k in combined for k in ["graphic designer", "graphic design", "coreldraw", "illustrator", "photoshop", "banner design", "logo design", "vector", "brand identity design"]):
         return "Graphic Designer"
 
-    # 3. UI/UX Design
+    # 6. UI/UX Design
     if any(k in combined for k in ["ui/ux", "ux designer", "ui designer", "wireframing", "prototyping", "figma", "adobe xd", "user experience designer"]):
         return "UI/UX Designer"
 
-    # 4. Full Stack Developer
+    # 7. Full Stack Developer
     if any(k in combined for k in ["full stack", "fullstack", "mern stack", "mean stack"]):
         return "Full Stack Developer"
 
-    # 5. Backend Developer
+    # 8. Backend Developer
     if any(k in combined for k in ["backend developer", "back-end developer", "fastapi", "django", "spring boot", "node.js developer", "express.js", "laravel", "microservices"]):
         return "Backend Developer"
 
-    # 6. Frontend Developer
+    # 9. Frontend Developer
     if any(k in combined for k in ["frontend developer", "front-end developer", "react developer", "vue developer", "angular developer", "next.js", "tailwind css"]):
         return "Frontend Developer"
 
-    # 7. Mobile App Developer
+    # 10. Mobile App Developer
     if any(k in combined for k in ["flutter", "react native", "android developer", "ios developer", "swift", "kotlin developer", "mobile developer"]):
         return "Mobile App Developer"
 
-    # 8. Data Science & AI/ML
+    # 11. Data Science & AI/ML
     if any(k in combined for k in ["data scientist", "machine learning", "deep learning", "nlp", "computer vision", "tensorflow", "pytorch", "data analyst"]):
         return "Data Scientist / AI"
 
-    # 9. DevOps & Cloud Engineer
+    # 12. DevOps & Cloud Engineer
     if any(k in combined for k in ["devops", "cloud engineer", "cloud architect", "kubernetes", "docker", "ci/cd", "aws certified", "terraform", "jenkins"]):
         return "DevOps / Cloud"
 
-    # 10. HR & Talent Acquisition
+    # 13. HR & Talent Acquisition
     if any(k in combined for k in ["hr manager", "human resources", "talent acquisition", "technical recruiter", "recruiting specialist", "hr generalist", "hris", "payroll"]):
         return "HR Specialist"
 
-    # 11. Digital Marketing
+    # 14. Digital Marketing
     if any(k in combined for k in ["digital marketing", "social media manager", "performance marketer", "meta ads", "google ads", "email marketing", "hubspot"]):
         return "Digital Marketing"
 
-    # 12. Project / Product Manager
+    # 15. Project / Product Manager
     if any(k in combined for k in ["product manager", "project manager", "scrum master", "agile coach", "pmp"]):
         return "Project / Product Manager"
 
-    # 13. Content Writer
+    # 16. Content Writer
     if any(k in combined for k in ["content writer", "copywriter", "technical writer", "seo writer", "content strategist"]):
         return "Content Writer"
 
-    # 14. Finance & Accounting
+    # 17. Finance & Accounting
     if any(k in combined for k in ["accountant", "financial analyst", "bookkeeper", "cpa", "auditor", "accounts executive"]):
         return "Accountant / Finance"
 

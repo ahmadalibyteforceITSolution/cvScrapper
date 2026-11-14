@@ -261,15 +261,18 @@ createApp({
 
     const getProfessionBadgeColor = (prof) => {
       const p = (prof || "").toLowerCase();
+      if (p.includes("architect")) return "bg-emerald-100 text-emerald-800";
+      if (p.includes("interior")) return "bg-violet-100 text-violet-800";
+      if (p.includes("supervisor") || p.includes("site")) return "bg-amber-100 text-amber-800";
       if (p.includes("seo")) return "bg-amber-100 text-amber-800";
       if (p.includes("graphic")) return "bg-pink-100 text-pink-800";
       if (p.includes("ui") || p.includes("ux")) return "bg-purple-100 text-purple-800";
       if (p.includes("backend")) return "bg-blue-100 text-blue-800";
       if (p.includes("frontend")) return "bg-cyan-100 text-cyan-800";
       if (p.includes("full stack") || p.includes("fullstack")) return "bg-indigo-100 text-indigo-800";
-      if (p.includes("mobile")) return "bg-emerald-100 text-emerald-800";
+      if (p.includes("mobile")) return "bg-teal-100 text-teal-800";
       if (p.includes("data") || p.includes("ai")) return "bg-rose-100 text-rose-800";
-      if (p.includes("hr")) return "bg-teal-100 text-teal-800";
+      if (p.includes("hr")) return "bg-sky-100 text-sky-800";
       if (p.includes("cloud") || p.includes("devops")) return "bg-orange-100 text-orange-800";
       if (p.includes("marketing")) return "bg-yellow-100 text-yellow-800";
       return "bg-slate-100 text-slate-800";
