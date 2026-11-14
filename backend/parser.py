@@ -377,6 +377,76 @@ def calculate_match_score(profile: Dict[str, Any]) -> int:
     return min(score, 100)
 
 
+def detect_profession(text: str, title: str, skills: List[str]) -> str:
+    """
+    Intelligently classify candidate into a core profession category
+    such as SEO Specialist, Graphic Designer, Backend Developer, Frontend Developer, etc.
+    """
+    combined = (title + " " + " ".join(skills) + " " + text[:2500]).lower()
+
+    # 1. SEO & Search Engine Optimization
+    if any(k in combined for k in ["seo specialist", "search engine optimization", "on-page seo", "off-page seo", "google search console", "semrush", "ahrefs", "backlinks", "keyword research"]):
+        return "SEO Specialist"
+
+    # 2. Graphic Design & Creative Arts
+    if any(k in combined for k in ["graphic designer", "graphic design", "coreldraw", "illustrator", "photoshop", "banner design", "logo design", "vector", "brand identity design"]):
+        return "Graphic Designer"
+
+    # 3. UI/UX Design
+    if any(k in combined for k in ["ui/ux", "ux designer", "ui designer", "wireframing", "prototyping", "figma", "adobe xd", "user experience designer"]):
+        return "UI/UX Designer"
+
+    # 4. Full Stack Developer
+    if any(k in combined for k in ["full stack", "fullstack", "mern stack", "mean stack"]):
+        return "Full Stack Developer"
+
+    # 5. Backend Developer
+    if any(k in combined for k in ["backend developer", "back-end developer", "fastapi", "django", "spring boot", "node.js developer", "express.js", "laravel", "microservices"]):
+        return "Backend Developer"
+
+    # 6. Frontend Developer
+    if any(k in combined for k in ["frontend developer", "front-end developer", "react developer", "vue developer", "angular developer", "next.js", "tailwind css"]):
+        return "Frontend Developer"
+
+    # 7. Mobile App Developer
+    if any(k in combined for k in ["flutter", "react native", "android developer", "ios developer", "swift", "kotlin developer", "mobile developer"]):
+        return "Mobile App Developer"
+
+    # 8. Data Science & AI/ML
+    if any(k in combined for k in ["data scientist", "machine learning", "deep learning", "nlp", "computer vision", "tensorflow", "pytorch", "data analyst"]):
+        return "Data Scientist / AI"
+
+    # 9. DevOps & Cloud Engineer
+    if any(k in combined for k in ["devops", "cloud engineer", "cloud architect", "kubernetes", "docker", "ci/cd", "aws certified", "terraform", "jenkins"]):
+        return "DevOps / Cloud"
+
+    # 10. HR & Talent Acquisition
+    if any(k in combined for k in ["hr manager", "human resources", "talent acquisition", "technical recruiter", "recruiting specialist", "hr generalist", "hris", "payroll"]):
+        return "HR Specialist"
+
+    # 11. Digital Marketing
+    if any(k in combined for k in ["digital marketing", "social media manager", "performance marketer", "meta ads", "google ads", "email marketing", "hubspot"]):
+        return "Digital Marketing"
+
+    # 12. Project / Product Manager
+    if any(k in combined for k in ["product manager", "project manager", "scrum master", "agile coach", "pmp"]):
+        return "Project / Product Manager"
+
+    # 13. Content Writer
+    if any(k in combined for k in ["content writer", "copywriter", "technical writer", "seo writer", "content strategist"]):
+        return "Content Writer"
+
+    # 14. Finance & Accounting
+    if any(k in combined for k in ["accountant", "financial analyst", "bookkeeper", "cpa", "auditor", "accounts executive"]):
+        return "Accountant / Finance"
+
+    # Fallback to title if descriptive
+    if title and title != "Professional":
+        return title
+
+    return "General / Specialist"
+
+
 def parse_cv_file(file_path: str) -> Dict[str, Any]:
     filename = os.path.basename(file_path)
     raw_text = extract_raw_text(file_path)
@@ -388,6 +458,7 @@ def parse_cv_file(file_path: str) -> Dict[str, Any]:
     location = extract_location(raw_text)
     links = extract_links(raw_text)
     skills = extract_skills(raw_text)
+    profession = detect_profession(raw_text, title, skills)
     exp_years = extract_experience_years(raw_text)
     exp_history = extract_experience_history(raw_text)
     education = extract_education(raw_text)
@@ -400,6 +471,7 @@ def parse_cv_file(file_path: str) -> Dict[str, Any]:
         "filename": filename,
         "name": name,
         "title": title,
+        "profession": profession,
         "email": email or "",
         "phone": phone or "",
         "location": location or "",

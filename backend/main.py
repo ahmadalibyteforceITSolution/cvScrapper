@@ -47,6 +47,7 @@ app.add_middleware(
 class CandidateUpdateModel(BaseModel):
     name: Optional[str] = None
     title: Optional[str] = None
+    profession: Optional[str] = None
     email: Optional[str] = None
     phone: Optional[str] = None
     location: Optional[str] = None

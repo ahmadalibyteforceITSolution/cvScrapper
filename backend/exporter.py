@@ -39,7 +39,8 @@ def export_candidates_to_excel(candidates: List[Dict[str, Any]], output_path: st
     headers = [
         "Candidate ID",
         "Full Name",
-        "Job Title / Role",
+        "Job Title",
+        "Profession Category",
         "Email",
         "Phone",
         "Location",
@@ -90,6 +91,7 @@ def export_candidates_to_excel(candidates: List[Dict[str, Any]], output_path: st
             f"CAN-{idx:03d}",
             c.get("name", "N/A"),
             c.get("title", "N/A"),
+            c.get("profession", "General"),
             c.get("email", "N/A"),
             c.get("phone", "N/A"),
             c.get("location", "N/A"),
@@ -108,12 +110,12 @@ def export_candidates_to_excel(candidates: List[Dict[str, Any]], output_path: st
             cell.border = thin_border
             cell.fill = PatternFill(start_color=row_bg, end_color=row_bg, fill_type="solid")
 
-            if col_idx in [1, 7, 11, 12]:
+            if col_idx in [1, 8, 12, 13]:
                 cell.alignment = Alignment(horizontal="center", vertical="center")
             else:
                 cell.alignment = Alignment(horizontal="left", vertical="center")
 
-            if col_idx == 11 and status in status_colors:
+            if col_idx == 12 and status in status_colors:
                 cell.fill = PatternFill(start_color=status_colors[status], end_color=status_colors[status], fill_type="solid")
                 cell.font = Font(name="Calibri", size=10, bold=True)
 

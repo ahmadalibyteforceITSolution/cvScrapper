@@ -39,7 +39,7 @@ def get_connection():
 
 
 def init_db():
-    """Initialize database tables from schema.sql."""
+    """Initialize database tables from schema.sql and apply migrations."""
     schema_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "schema.sql")
     with open(schema_path, "r", encoding="utf-8") as f:
         schema_sql = f.read()
@@ -51,8 +51,22 @@ def init_db():
             for statement in schema_sql.split(";"):
                 stmt = statement.strip()
                 if stmt:
-                    cursor.execute(stmt)
+                    try:
+                        cursor.execute(stmt)
+                    except Exception:
+                        pass
         else:
+            # Check if table exists
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='candidates'")
+            table_exists = cursor.fetchone()
+            if table_exists:
+                # Ensure profession column exists
+                cursor.execute("PRAGMA table_info(candidates)")
+                cols = [r[1] for r in cursor.fetchall()]
+                if "profession" not in cols:
+                    cursor.execute("ALTER TABLE candidates ADD COLUMN profession VARCHAR(100) DEFAULT 'General'")
+                    conn.commit()
+
             cursor.executescript(schema_sql)
             conn.commit()
     finally:
@@ -122,11 +136,11 @@ def add_candidate(profile: Dict[str, Any]) -> Dict[str, Any]:
         cursor = conn.cursor()
         sql = """
             INSERT INTO candidates (
-                id, name, title, email, phone, location, experience_years,
+                id, name, title, profession, email, phone, location, experience_years,
                 skills_json, education_json, experience_history_json,
                 certifications_json, languages_json, projects_json,
                 summary, linkedin, github, portfolio, status, match_score, filename, raw_text
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         if DB_TYPE == "mysql":
             sql = sql.replace("?", "%s")
@@ -135,6 +149,7 @@ def add_candidate(profile: Dict[str, Any]) -> Dict[str, Any]:
             cand_id,
             profile.get("name", "Unknown Candidate"),
             profile.get("title", ""),
+            profile.get("profession", "General"),
             profile.get("email", ""),
             profile.get("phone", ""),
             profile.get("location", ""),
@@ -169,6 +184,7 @@ def update_candidate(candidate_id: str, updates: Dict[str, Any]) -> Optional[Dic
     field_mappings = {
         "name": "name",
         "title": "title",
+        "profession": "profession",
         "email": "email",
         "phone": "phone",
         "location": "location",

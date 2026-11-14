@@ -5,6 +5,7 @@ CREATE TABLE IF NOT EXISTS candidates (
     id VARCHAR(64) PRIMARY KEY,
     name VARCHAR(255) NOT NULL,
     title VARCHAR(255) DEFAULT '',
+    profession VARCHAR(100) DEFAULT 'General',
     email VARCHAR(255) DEFAULT '',
     phone VARCHAR(100) DEFAULT '',
     location VARCHAR(255) DEFAULT '',
@@ -29,3 +30,4 @@ CREATE TABLE IF NOT EXISTS candidates (
 
 CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status);
 CREATE INDEX IF NOT EXISTS idx_candidates_email ON candidates(email);
+CREATE INDEX IF NOT EXISTS idx_candidates_profession ON candidates(profession);

@@ -5,6 +5,7 @@ createApp({
   setup() {
     const candidates = ref([]);
     const searchQuery = ref("");
+    const filterProfession = ref("ALL");
     const filterStatus = ref("ALL");
     const filterExp = ref("ALL");
     const sortBy = ref("match_desc");
@@ -55,6 +56,7 @@ createApp({
     // Filtered and Sorted Candidates
     const filteredCandidates = computed(() => {
       const q = searchQuery.value.toLowerCase().trim();
+      const prof = filterProfession.value;
       const status = filterStatus.value;
       const expF = filterExp.value;
 
@@ -62,10 +64,14 @@ createApp({
         // Query match
         const nameMatch = (c.name || "").toLowerCase().includes(q);
         const titleMatch = (c.title || "").toLowerCase().includes(q);
+        const profMatch = (c.profession || "").toLowerCase().includes(q);
         const emailMatch = (c.email || "").toLowerCase().includes(q);
         const locMatch = (c.location || "").toLowerCase().includes(q);
         const skillsMatch = (c.skills || []).some(s => s.toLowerCase().includes(q));
-        const passQuery = !q || nameMatch || titleMatch || emailMatch || locMatch || skillsMatch;
+        const passQuery = !q || nameMatch || titleMatch || profMatch || emailMatch || locMatch || skillsMatch;
+
+        // Profession filter
+        const passProf = (prof === "ALL") || (c.profession === prof);
 
         // Status match
         const passStatus = (status === "ALL") || (c.status === status);
@@ -77,7 +83,7 @@ createApp({
         else if (expF === "3-5") passExp = exp > 2.0 && exp <= 5.0;
         else if (expF === "5+") passExp = exp > 5.0;
 
-        return passQuery && passStatus && passExp;
+        return passQuery && passProf && passStatus && passExp;
       }).sort((a, b) => {
         if (sortBy.value === "match_desc") {
           return (b.match_score || 0) - (a.match_score || 0);
@@ -178,6 +184,7 @@ createApp({
       const payload = {
         name: selectedCandidate.value.name,
         title: selectedCandidate.value.title,
+        profession: selectedCandidate.value.profession,
         email: selectedCandidate.value.email,
         phone: selectedCandidate.value.phone,
         location: selectedCandidate.value.location,
@@ -252,6 +259,22 @@ createApp({
       return "text-emerald-600 bg-emerald-50";
     };
 
+    const getProfessionBadgeColor = (prof) => {
+      const p = (prof || "").toLowerCase();
+      if (p.includes("seo")) return "bg-amber-100 text-amber-800";
+      if (p.includes("graphic")) return "bg-pink-100 text-pink-800";
+      if (p.includes("ui") || p.includes("ux")) return "bg-purple-100 text-purple-800";
+      if (p.includes("backend")) return "bg-blue-100 text-blue-800";
+      if (p.includes("frontend")) return "bg-cyan-100 text-cyan-800";
+      if (p.includes("full stack") || p.includes("fullstack")) return "bg-indigo-100 text-indigo-800";
+      if (p.includes("mobile")) return "bg-emerald-100 text-emerald-800";
+      if (p.includes("data") || p.includes("ai")) return "bg-rose-100 text-rose-800";
+      if (p.includes("hr")) return "bg-teal-100 text-teal-800";
+      if (p.includes("cloud") || p.includes("devops")) return "bg-orange-100 text-orange-800";
+      if (p.includes("marketing")) return "bg-yellow-100 text-yellow-800";
+      return "bg-slate-100 text-slate-800";
+    };
+
     const getStatusBadgeStyle = (status) => {
       const map = {
         "Shortlisted": "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -274,6 +297,7 @@ createApp({
     return {
       candidates,
       searchQuery,
+      filterProfession,
       filterStatus,
       filterExp,
       sortBy,
@@ -297,7 +321,8 @@ createApp({
       clearAllCandidates,
       exportMasterExcel,
       getScoreColor,
-      getStatusBadgeStyle
+      getStatusBadgeStyle,
+      getProfessionBadgeColor
     };
   }
 }).mount("#app");
