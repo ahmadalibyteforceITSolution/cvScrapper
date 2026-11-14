@@ -153,24 +153,26 @@
         </div>
       </div>
 
-      <!-- FILTER & SEARCH TOOLBAR -->
-      <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-center justify-between gap-4">
-        <div class="relative w-full md:w-96">
+      <!-- FILTER & SEARCH TOOLBAR (ALL IN ONE LINE) -->
+      <div class="bg-white px-4 py-3 rounded-xl border border-slate-200 shadow-sm flex items-center gap-3 overflow-x-auto">
+        <!-- Search Input (Flexible Width) -->
+        <div class="relative flex-1 min-w-[220px]">
           <input 
             type="text" 
             v-model="searchQuery" 
-            placeholder="Search by name, role, skill, email, location..." 
-            class="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all"
+            placeholder="Search by name, role, skill, email..." 
+            class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 focus:bg-white transition-all"
           >
-          <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+        <!-- Filter Dropdowns Row (All in 1 Line, No Wrapping) -->
+        <div class="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
           <!-- Profession Filter -->
-          <div class="flex items-center space-x-1">
-            <label class="text-xs font-semibold text-slate-700">Profession:</label>
-            <select v-model="filterProfession" class="text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
-              <option value="ALL">All Professions (SEO, Graphic, Dev...)</option>
+          <div class="flex items-center space-x-1.5">
+            <label class="text-[11px] font-semibold text-slate-600">Profession:</label>
+            <select v-model="filterProfession" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500 max-w-[170px] truncate">
+              <option value="ALL">All Professions</option>
               <option value="SEO Specialist">SEO Specialist</option>
               <option value="Graphic Designer">Graphic Designer</option>
               <option value="Backend Developer">Backend Developer</option>
@@ -182,16 +184,16 @@
               <option value="HR Specialist">HR Specialist</option>
               <option value="Digital Marketing">Digital Marketing</option>
               <option value="DevOps / Cloud">DevOps / Cloud</option>
-              <option value="Project / Product Manager">Project / Product Manager</option>
+              <option value="Project / Product Manager">Product Manager</option>
               <option value="Content Writer">Content Writer</option>
-              <option value="Accountant / Finance">Accountant / Finance</option>
+              <option value="Accountant / Finance">Finance</option>
             </select>
           </div>
 
           <!-- Status Filter -->
-          <div class="flex items-center space-x-1">
-            <label class="text-xs font-medium text-slate-500">Status:</label>
-            <select v-model="filterStatus" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
+          <div class="flex items-center space-x-1.5">
+            <label class="text-[11px] font-semibold text-slate-600">Status:</label>
+            <select v-model="filterStatus" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
               <option value="ALL">All Statuses</option>
               <option value="New">New</option>
               <option value="Shortlisted">Shortlisted</option>
@@ -202,22 +204,22 @@
           </div>
 
           <!-- Experience Filter -->
-          <div class="flex items-center space-x-1">
-            <label class="text-xs font-medium text-slate-500">Exp:</label>
-            <select v-model="filterExp" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
+          <div class="flex items-center space-x-1.5">
+            <label class="text-[11px] font-semibold text-slate-600">Exp:</label>
+            <select v-model="filterExp" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
               <option value="ALL">Any Exp</option>
-              <option value="0-2">0 - 2 Years</option>
-              <option value="3-5">3 - 5 Years</option>
-              <option value="5+">5+ Years</option>
+              <option value="0-2">0 - 2 Yrs</option>
+              <option value="3-5">3 - 5 Yrs</option>
+              <option value="5+">5+ Yrs</option>
             </select>
           </div>
 
           <!-- Sort Filter -->
-          <div class="flex items-center space-x-1">
-            <label class="text-xs font-medium text-slate-500">Sort:</label>
-            <select v-model="sortBy" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
+          <div class="flex items-center space-x-1.5">
+            <label class="text-[11px] font-semibold text-slate-600">Sort:</label>
+            <select v-model="sortBy" class="text-xs bg-slate-50 border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-1 focus:ring-brand-500">
               <option value="match_desc">ATS Match Score</option>
-              <option value="exp_desc">Experience (High to Low)</option>
+              <option value="exp_desc">Experience</option>
               <option value="name_asc">Name (A-Z)</option>
             </select>
           </div>
@@ -251,15 +253,21 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-100">
-              <tr v-for="c in filteredCandidates" :key="c.id" class="hover:bg-slate-50/80 transition-colors group">
-                <!-- Name & Subtitle -->
+              <tr 
+                v-for="c in filteredCandidates" 
+                :key="c.id" 
+                @click="openDrawer(c)"
+                class="hover:bg-brand-50/50 transition-colors cursor-pointer group select-none"
+                title="Click anywhere to open candidate view"
+              >
+                <!-- Candidate Name & Title -->
                 <td class="py-3 px-4">
                   <div class="flex items-center space-x-3">
-                    <div class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-xs group-hover:bg-brand-50 group-hover:text-brand-600 transition-colors">
+                    <div class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 flex items-center justify-center font-bold text-xs group-hover:bg-brand-600 group-hover:text-white transition-colors">
                       {{ (c.name || 'C').charAt(0).toUpperCase() }}
                     </div>
                     <div>
-                      <div @click="openDrawer(c)" class="font-bold text-slate-900 hover:text-brand-600 cursor-pointer text-xs">
+                      <div class="font-bold text-slate-900 group-hover:text-brand-600 transition-colors text-xs">
                         {{ c.name || 'Candidate Name' }}
                       </div>
                       <div class="text-[11px] text-slate-400 font-medium">
@@ -269,7 +277,7 @@
                   </div>
                 </td>
 
-                <!-- Separate Profession Column (Like User Image Mockup) -->
+                <!-- Core Expertise / Profession -->
                 <td class="py-3 px-4">
                   <div class="flex items-center space-x-2.5">
                     <div :class="['w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0', getProfessionBadgeColor(c.profession)]">
@@ -284,7 +292,7 @@
                   </div>
                 </td>
 
-                <!-- Contact -->
+                <!-- Contact Info -->
                 <td class="py-3 px-4">
                   <div class="space-y-0.5 text-[11px]">
                     <div class="text-slate-800" v-if="c.email">✉ {{ c.email }}</div>
@@ -320,8 +328,8 @@
                   </span>
                 </td>
 
-                <!-- Status Select -->
-                <td class="py-3 px-4 text-center">
+                <!-- Status Select (stop click so clicking dropdown doesn't open drawer) -->
+                <td class="py-3 px-4 text-center" @click.stop>
                   <select 
                     v-model="c.status" 
                     @change="updateCandidateStatus(c)" 
@@ -335,10 +343,10 @@
                   </select>
                 </td>
 
-                <!-- Actions -->
-                <td class="py-3 px-4 text-right whitespace-nowrap">
+                <!-- Actions (stop click so export links download directly) -->
+                <td class="py-3 px-4 text-right whitespace-nowrap" @click.stop>
                   <div class="flex items-center justify-end space-x-1.5">
-                    <button @click="openDrawer(c)" title="Rearrange & View" class="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200">
+                    <button @click="openDrawer(c)" title="View Details" class="p-1.5 text-slate-600 hover:text-brand-600 hover:bg-slate-100 rounded-lg transition-colors border border-slate-200">
                       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                     </button>
                     <a :href="'/api/export/word/' + c.id" target="_blank" title="Export Word (.docx)" class="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-blue-200">

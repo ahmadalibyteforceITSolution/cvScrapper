@@ -97,23 +97,28 @@ def extract_candidate_name(text: str, filename: str = "") -> str:
     disallowed = {
         "curriculum", "vitae", "resume", "cv", "profile", "contact",
         "experience", "education", "skills", "page", "summary", "email",
-        "phone", "address", "career", "objective", "professional", "personal", "details"
+        "phone", "address", "career", "objective", "professional", "personal", "details",
+        "core", "expertise", "competencies", "qualification", "qualifications", "overview",
+        "engineer", "developer", "manager", "lead", "specialist", "designer", "analyst"
     }
 
-    for line in lines[:12]:
+    # 1. First check if filename has candidate name (e.g. "Ahmad Ali CV (1).pdf")
+    if filename:
+        base = os.path.splitext(os.path.basename(filename))[0]
+        base = re.sub(r'[\(\[\{].*?[\)\]\}]', '', base)  # Remove (1), (copy), etc.
+        base_clean = re.sub(r'[_ -]+', ' ', base)
+        base_words = [w.capitalize() for w in base_clean.split() if w.lower() not in disallowed and len(w) > 1 and w.isalpha()]
+        if 2 <= len(base_words) <= 4:
+            return " ".join(base_words)
+
+    # 2. Inspect first 15 lines of CV text
+    for line in lines[:15]:
         cleaned = re.sub(r'[^a-zA-Z\s]', '', line).strip()
         words = cleaned.split()
         if 2 <= len(words) <= 4:
             if not any(w.lower() in disallowed for w in words):
                 if all(w.istitle() or w.isupper() for w in words):
-                    if not any(kw in cleaned.lower() for kw in ["engineer", "developer", "manager", "lead", "specialist"]):
-                        return " ".join([w.capitalize() for w in words])
-                        
-    base = os.path.splitext(os.path.basename(filename))[0]
-    base_clean = re.sub(r'[_ -]+', ' ', base)
-    base_words = [w.capitalize() for w in base_clean.split() if w.lower() not in disallowed and len(w) > 1]
-    if 2 <= len(base_words) <= 4:
-        return " ".join(base_words)
+                    return " ".join([w.capitalize() for w in words])
 
     return "Candidate Name Not Detected"
 
