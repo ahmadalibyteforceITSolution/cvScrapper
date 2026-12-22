@@ -159,6 +159,17 @@ createApp({
     const selectedPageImages = ref([]);
     const activePageIndex = ref(0);
     const pageZoom = ref(1.0);
+    const staticPreviewManifest = ref({});
+
+    // Load bundled static preview manifest once (for instant live original previews on Vercel CDN)
+    const loadStaticPreviewManifest = async () => {
+      try {
+        const res = await fetch("/previews/manifest.json");
+        if (res.ok) {
+          staticPreviewManifest.value = await res.json();
+        }
+      } catch (_) {}
+    };
 
     const toastMessage = ref("");
     const toastType = ref("success");
@@ -469,6 +480,7 @@ createApp({
     };
 
     onMounted(() => {
+      loadStaticPreviewManifest();
       fetchCandidates();
     });
 
@@ -725,12 +737,15 @@ createApp({
       }
     };
 
-    // Load cached page images for a candidate (IndexedDB first, then live server fallback)
+    // Load cached page images for a candidate (IndexedDB -> Static Vercel CDN Manifest -> Live Server API)
     const loadCandidatePages = async (c) => {
       selectedPageImages.value = [];
       activePageIndex.value = 0;
       pageZoom.value = 1.0;
       let imgs = (await PageStore.get(c.id)) || (await PageStore.get(c.filename)) || [];
+      if ((!imgs || imgs.length === 0) && staticPreviewManifest.value[c.id]) {
+        imgs = staticPreviewManifest.value[c.id].map((p) => ({ pageNum: p.pageNum, dataUrl: p.url }));
+      }
       if (!imgs || imgs.length === 0) {
         try {
           const res = await fetch(`/api/candidates/${c.id}/pages`);
@@ -750,9 +765,8 @@ createApp({
     const openLiveOriginalPage = async (c) => {
       const imgs = await loadCandidatePages(c);
       if (imgs && imgs.length > 0) {
-        const first = imgs[0];
-        if (first.dataUrl.startsWith("/api/")) {
-          window.open(first.dataUrl, "_blank");
+        if (imgs.length === 1 && (imgs[0].dataUrl.startsWith("/api/") || imgs[0].dataUrl.startsWith("/previews/"))) {
+          window.open(imgs[0].dataUrl, "_blank");
           return;
         }
         const w = window.open("", "_blank");
