@@ -1,4 +1,4 @@
-// HR TalentHub Vue 3 Application with Client-Side Image & Multi-Image PDF OCR
+// HR TalentHub Vue 3 Application with Client-Side Image & Multi-Image PDF OCR + Side-by-Side Page Viewer
 const { createApp, ref, computed, onMounted } = Vue;
 
 // Configure PDF.js worker if loaded
@@ -9,6 +9,73 @@ if (window.pdfjsLib) {
 
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"]);
 const DOC_EXTS = new Set(["docx", "doc", "txt"]);
+
+// Lightweight IndexedDB store so exact scanned page images open instantly side-by-side
+const PageStore = (() => {
+  const DB_NAME = "hr_talenthub_pages_v1";
+  const STORE = "pages";
+  let dbPromise = null;
+
+  const openDb = () => {
+    if (!dbPromise) {
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) {
+            db.createObjectStore(STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return dbPromise;
+  };
+
+  return {
+    async save(key, pages) {
+      try {
+        const db = await openDb();
+        return new Promise((resolve) => {
+          const tx = db.transaction(STORE, "readwrite");
+          tx.objectStore(STORE).put(pages, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        });
+      } catch (_) {
+        return false;
+      }
+    },
+    async get(key) {
+      try {
+        const db = await openDb();
+        return new Promise((resolve) => {
+          const tx = db.transaction(STORE, "readonly");
+          const req = tx.objectStore(STORE).get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (_) {
+        return null;
+      }
+    },
+    async remove(key) {
+      try {
+        const db = await openDb();
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).delete(key);
+      } catch (_) {}
+    },
+    async clear() {
+      try {
+        const db = await openDb();
+        const tx = db.transaction(STORE, "readwrite");
+        tx.objectStore(STORE).clear();
+      } catch (_) {}
+    }
+  };
+})();
 
 createApp({
   setup() {
@@ -29,9 +96,49 @@ createApp({
 
     const selectedCandidate = ref(null);
     const editSkillsString = ref("");
+    const showScannedPane = ref(false);
+    const selectedPageImages = ref([]);
+    const activePageIndex = ref(0);
+    const pageZoom = ref(1.0);
 
     const toastMessage = ref("");
     const toastType = ref("success");
+
+    const activePageImage = computed(() => {
+      return selectedPageImages.value[activePageIndex.value] || null;
+    });
+
+    // Extract readable page badge from filename (e.g. "Page 57", "Pages 74-75", "Image", "PDF")
+    const getPageBadge = (filename) => {
+      if (!filename) return "CV";
+      const m = filename.match(/\[(Pages?\s+\d+(?:-\d+)?)\]/i);
+      if (m) return m[1];
+      const ext = (filename.split(".").pop() || "").toLowerCase();
+      if (IMAGE_EXTS.has(ext)) return "Image";
+      if (ext === "pdf") return "Page 1";
+      if (ext === "docx" || ext === "doc") return "Word";
+      return "CV";
+    };
+
+    // Parse page numbers from candidate filename like "file.pdf [Pages 74-75]" or "[Page 57]"
+    const parsePageNumbersFromFilename = (filename, fallbackTotal = 1) => {
+      if (!filename) return [1];
+      const rangeMatch = filename.match(/\[Pages?\s+(\d+)-(\d+)\]/i);
+      if (rangeMatch) {
+        const start = parseInt(rangeMatch[1], 10);
+        const end = parseInt(rangeMatch[2], 10);
+        const nums = [];
+        for (let p = start; p <= end; p++) nums.push(p);
+        return nums;
+      }
+      const singleMatch = filename.match(/\[Page\s+(\d+)\]/i);
+      if (singleMatch) {
+        return [parseInt(singleMatch[1], 10)];
+      }
+      const all = [];
+      for (let p = 1; p <= fallbackTotal; p++) all.push(p);
+      return all;
+    };
 
     // Reusable Tesseract worker
     let tesseractWorker = null;
@@ -57,6 +164,25 @@ createApp({
       uploadStatusMessage.value = "Stopping scan...";
     };
 
+    // Capture a clean compressed JPEG preview from a canvas for side-by-side viewing
+    const canvasToPreviewDataUrl = (sourceCanvas, maxWidth = 1100) => {
+      let w = sourceCanvas.width;
+      let h = sourceCanvas.height;
+      if (w > maxWidth) {
+        const ratio = maxWidth / w;
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      const previewCanvas = document.createElement("canvas");
+      previewCanvas.width = w;
+      previewCanvas.height = h;
+      const ctx = previewCanvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(sourceCanvas, 0, 0, w, h);
+      return previewCanvas.toDataURL("image/jpeg", 0.78);
+    };
+
     // Preprocess image/canvas for sharper OCR (grayscale + mild contrast boost)
     const preprocessCanvasForOcr = (sourceCanvas) => {
       const ctx = sourceCanvas.getContext("2d", { willReadFrequently: true });
@@ -75,8 +201,8 @@ createApp({
       return sourceCanvas;
     };
 
-    // Load a Blob/File image onto a properly scaled canvas for OCR
-    const imageBlobToCanvas = (blob) => {
+    // Load a Blob/File image onto a properly scaled canvas (returns { ocrCanvas, previewDataUrl })
+    const imageBlobToCanvases = (blob) => {
       return new Promise((resolve, reject) => {
         const url = URL.createObjectURL(blob);
         const img = new Image();
@@ -84,7 +210,6 @@ createApp({
           URL.revokeObjectURL(url);
           let targetW = img.naturalWidth || img.width;
           let targetH = img.naturalHeight || img.height;
-          // Upscale small images, cap huge images for speed
           if (targetW < 1400) {
             const scale = Math.min(2.2, 1600 / targetW);
             targetW = Math.round(targetW * scale);
@@ -101,7 +226,11 @@ createApp({
           ctx.fillStyle = "#ffffff";
           ctx.fillRect(0, 0, targetW, targetH);
           ctx.drawImage(img, 0, 0, targetW, targetH);
-          resolve(preprocessCanvasForOcr(canvas));
+
+          // Save full-color clean preview BEFORE grayscale OCR preprocessing
+          const previewDataUrl = canvasToPreviewDataUrl(canvas, 1100);
+          preprocessCanvasForOcr(canvas);
+          resolve({ ocrCanvas: canvas, previewDataUrl });
         };
         img.onerror = (err) => {
           URL.revokeObjectURL(url);
@@ -111,15 +240,18 @@ createApp({
       });
     };
 
-    // OCR a standalone image File/Blob
+    // OCR a standalone image File/Blob and return { text, previewDataUrl }
     const ocrImageBlob = async (blob) => {
       const worker = await getOcrWorker();
-      const canvas = await imageBlobToCanvas(blob);
-      const { data } = await worker.recognize(canvas);
-      return (data && data.text) ? data.text.trim() : "";
+      const { ocrCanvas, previewDataUrl } = await imageBlobToCanvases(blob);
+      const { data } = await worker.recognize(ocrCanvas);
+      return {
+        text: (data && data.text) ? data.text.trim() : "",
+        previewDataUrl
+      };
     };
 
-    // Extract text & OCR every scanned/image page of a PDF in browser (supports huge multi-image PDFs!)
+    // Extract text, OCR every scanned/image page, AND capture page preview images for side-by-side viewer
     const scanPdfFile = async (file, fileIndex, totalFiles) => {
       if (!window.pdfjsLib) {
         throw new Error("PDF.js failed to load.");
@@ -128,6 +260,7 @@ createApp({
       const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
       const numPages = pdf.numPages;
       const pageTexts = [];
+      const pagePreviews = {}; // { pageNum: dataUrl }
 
       for (let pageNum = 1; pageNum <= numPages; pageNum++) {
         if (cancelRequested) break;
@@ -143,7 +276,6 @@ createApp({
           .replace(/\s{2,}/g, "\n")
           .trim();
 
-        // Check if page has embedded images
         let hasImages = false;
         try {
           const ops = await page.getOperatorList();
@@ -163,26 +295,29 @@ createApp({
           hasImages = nativeText.length < 80;
         }
 
+        const needsOcr = nativeText.length < 120 && (hasImages || nativeText.length < 40);
+        const renderScale = needsOcr ? 2.0 : 1.35;
+
+        const viewport = page.getViewport({ scale: renderScale });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        // Capture clean preview image of this exact page
+        pagePreviews[pageNum] = canvasToPreviewDataUrl(canvas, 1100);
+
         let finalPageText = nativeText;
-
-        // If page is image-only, low-text, or contains embedded images with little text, run OCR on rendered page
-        if (nativeText.length < 120 && (hasImages || nativeText.length < 40)) {
+        if (needsOcr) {
           ocrSubMessage.value = `Running OCR on Page ${pageNum}/${numPages}...`;
-          const viewport = page.getViewport({ scale: 2.0 });
-          const canvas = document.createElement("canvas");
-          canvas.width = viewport.width;
-          canvas.height = viewport.height;
-          const ctx = canvas.getContext("2d");
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-          await page.render({ canvasContext: ctx, viewport }).promise;
           preprocessCanvasForOcr(canvas);
-
           const worker = await getOcrWorker();
           const { data } = await worker.recognize(canvas);
           const ocrText = (data && data.text) ? data.text.trim() : "";
-
           if (ocrText) {
             finalPageText = nativeText ? `${nativeText}\n${ocrText}` : ocrText;
           }
@@ -191,12 +326,12 @@ createApp({
         pageTexts.push(finalPageText);
       }
 
-      return pageTexts;
+      return { pageTexts, pagePreviews };
     };
 
-    // Send extracted text items to backend /api/parse-text
+    // Send extracted text items to backend /api/parse-text and return created candidates
     const sendExtractedBatch = async (items) => {
-      if (!items.length) return 0;
+      if (!items.length) return [];
       const res = await fetch("/api/parse-text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -204,7 +339,7 @@ createApp({
       });
       const data = await res.json();
       if (res.ok && data.status === "success") {
-        return data.processed_count || 0;
+        return data.candidates || [];
       }
       throw new Error(data.detail || "Failed to parse extracted text");
     };
@@ -371,10 +506,15 @@ createApp({
             uploadStatusMessage.value = `OCR Scanning Image ${i + 1} of ${scanFiles.length}: ${file.name}`;
             ocrProgress.value = Math.round(((i + 1) / scanFiles.length) * 100);
             try {
-              const text = await ocrImageBlob(file);
+              const { text, previewDataUrl } = await ocrImageBlob(file);
               if (text) {
-                const count = await sendExtractedBatch([{ filename: file.name, text }]);
-                totalProcessed += count;
+                const createdList = await sendExtractedBatch([{ filename: file.name, text }]);
+                totalProcessed += createdList.length;
+                for (const cand of createdList) {
+                  const pageArr = [{ pageNum: 1, dataUrl: previewDataUrl }];
+                  await PageStore.save(cand.id, pageArr);
+                  await PageStore.save(cand.filename, pageArr);
+                }
                 if ((i + 1) % 3 === 0 || i === scanFiles.length - 1) {
                   await fetchCandidates();
                 }
@@ -384,30 +524,44 @@ createApp({
             }
           } else if (ext === "pdf") {
             try {
-              const pages = await scanPdfFile(file, i + 1, scanFiles.length);
-              if (pages.length > 0) {
+              const { pageTexts, pagePreviews } = await scanPdfFile(file, i + 1, scanFiles.length);
+              if (pageTexts.length > 0) {
                 uploadStatusMessage.value = `Extracting structured candidate data from ${file.name}...`;
-                // Send in chunks of 25 pages for huge PDFs to stay well under Vercel payload limits
+
+                const storeCandidatePages = async (createdList) => {
+                  for (const cand of createdList) {
+                    const pNums = parsePageNumbersFromFilename(cand.filename, pageTexts.length);
+                    const imgs = pNums
+                      .filter((n) => pagePreviews[n])
+                      .map((n) => ({ pageNum: n, dataUrl: pagePreviews[n] }));
+                    if (imgs.length > 0) {
+                      await PageStore.save(cand.id, imgs);
+                      await PageStore.save(cand.filename, imgs);
+                    }
+                  }
+                };
+
                 if (pdfSplitMode.value === "single") {
-                  const count = await sendExtractedBatch([{
+                  const createdList = await sendExtractedBatch([{
                     filename: file.name,
-                    pages,
+                    pages: pageTexts,
+                    page_offset: 0,
                     split_mode: "single"
                   }]);
-                  totalProcessed += count;
+                  await storeCandidatePages(createdList);
+                  totalProcessed += createdList.length;
                 } else {
                   const chunkSize = 25;
-                  for (let start = 0; start < pages.length; start += chunkSize) {
-                    const chunk = pages.slice(start, start + chunkSize);
-                    const chunkLabel = pages.length > chunkSize
-                      ? `${file.name} [Batch ${Math.floor(start / chunkSize) + 1}]`
-                      : file.name;
-                    const count = await sendExtractedBatch([{
-                      filename: chunkLabel,
+                  for (let start = 0; start < pageTexts.length; start += chunkSize) {
+                    const chunk = pageTexts.slice(start, start + chunkSize);
+                    const createdList = await sendExtractedBatch([{
+                      filename: file.name,
                       pages: chunk,
+                      page_offset: start,
                       split_mode: pdfSplitMode.value
                     }]);
-                    totalProcessed += count;
+                    await storeCandidatePages(createdList);
+                    totalProcessed += createdList.length;
                     await fetchCandidates();
                   }
                 }
@@ -450,10 +604,52 @@ createApp({
       }
     };
 
+    // Load cached page images for a candidate
+    const loadCandidatePages = async (c) => {
+      selectedPageImages.value = [];
+      activePageIndex.value = 0;
+      pageZoom.value = 1.0;
+      const imgs = (await PageStore.get(c.id)) || (await PageStore.get(c.filename)) || [];
+      selectedPageImages.value = imgs;
+    };
+
     // Drawer management
-    const openDrawer = (c) => {
+    const openDrawer = async (c) => {
       selectedCandidate.value = JSON.parse(JSON.stringify(c));
       editSkillsString.value = (selectedCandidate.value.skills || []).join(", ");
+      await loadCandidatePages(c);
+      showScannedPane.value = selectedPageImages.value.length > 0;
+    };
+
+    // Direct 1-click button to open the exact scanned page side-by-side with scraped data
+    const openPageView = async (c) => {
+      selectedCandidate.value = JSON.parse(JSON.stringify(c));
+      editSkillsString.value = (selectedCandidate.value.skills || []).join(", ");
+      await loadCandidatePages(c);
+      showScannedPane.value = true;
+    };
+
+    const toggleScannedPane = () => {
+      showScannedPane.value = !showScannedPane.value;
+    };
+
+    const closeDrawer = () => {
+      selectedCandidate.value = null;
+      showScannedPane.value = false;
+      selectedPageImages.value = [];
+    };
+
+    const openImageInNewTab = () => {
+      if (!activePageImage.value) return;
+      const w = window.open("", "_blank");
+      if (w) {
+        w.document.write(
+          `<html><head><title>${selectedCandidate.value?.filename || "Scanned Page"}</title></head>` +
+          `<body style="margin:0;background:#111;display:flex;justify-content:center;align-items:flex-start;">` +
+          `<img src="${activePageImage.value.dataUrl}" style="max-width:100%;height:auto;" /></body></html>`
+        );
+        w.document.close();
+      }
     };
 
     const saveCandidate = async () => {
@@ -487,7 +683,7 @@ createApp({
         if (res.ok) {
           showToast("Candidate modifications saved to SQL database!", "success");
           await fetchCandidates();
-          selectedCandidate.value = null;
+          closeDrawer();
         } else {
           showToast("Failed to save changes", "error");
         }
@@ -501,9 +697,10 @@ createApp({
       try {
         const res = await fetch(`/api/candidates/${id}`, { method: "DELETE" });
         if (res.ok) {
+          await PageStore.remove(id);
           showToast("Candidate deleted", "success");
           await fetchCandidates();
-          selectedCandidate.value = null;
+          closeDrawer();
         }
       } catch (err) {
         showToast("Error deleting candidate", "error");
@@ -515,6 +712,7 @@ createApp({
       try {
         const res = await fetch("/api/candidates", { method: "DELETE" });
         if (res.ok) {
+          await PageStore.clear();
           candidates.value = [];
           showToast("SQL database cleared successfully", "success");
         }
@@ -614,17 +812,27 @@ createApp({
       pdfSplitMode,
       selectedCandidate,
       editSkillsString,
+      showScannedPane,
+      selectedPageImages,
+      activePageIndex,
+      activePageImage,
+      pageZoom,
       toastMessage,
       toastType,
       shortlistedCount,
       interviewingCount,
       avgExperience,
       filteredCandidates,
+      getPageBadge,
       handleFileSelect,
       handleDrop,
       cancelScan,
       updateCandidateStatus,
       openDrawer,
+      openPageView,
+      toggleScannedPane,
+      closeDrawer,
+      openImageInNewTab,
       saveCandidate,
       deleteCandidate,
       clearAllCandidates,

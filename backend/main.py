@@ -122,6 +122,7 @@ class ParseTextItem(BaseModel):
     filename: str
     text: Optional[str] = ""
     pages: Optional[List[str]] = None
+    page_offset: Optional[int] = 0
     split_mode: Optional[str] = "auto"
     links: Optional[Dict[str, str]] = None
 
@@ -146,7 +147,8 @@ def parse_extracted_text(payload: ParseTextBatchModel):
                 grouped = split_multi_cv_pages(
                     item.pages,
                     item.filename or "scanned.pdf",
-                    split_mode=item.split_mode or "auto"
+                    split_mode=item.split_mode or "auto",
+                    page_offset=item.page_offset or 0
                 )
                 for g in grouped:
                     profile = parse_cv_text(

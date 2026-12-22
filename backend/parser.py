@@ -1134,7 +1134,7 @@ def detect_profession(text: str, title: str, skills: List[str]) -> str:
     return "General / Specialist"
 
 
-def split_multi_cv_pages(pages: List[str], base_filename: str, split_mode: str = "auto") -> List[Dict[str, str]]:
+def split_multi_cv_pages(pages: List[str], base_filename: str, split_mode: str = "auto", page_offset: int = 0) -> List[Dict[str, str]]:
     """
     Group or split pages from a multi-page / multi-image PDF.
     - split_mode == 'single': combine all pages into 1 CV
@@ -1142,11 +1142,11 @@ def split_multi_cv_pages(pages: List[str], base_filename: str, split_mode: str =
     - split_mode == 'auto': smartly start a new CV when a page has a new candidate's
       email/phone/name header, and merge continuation pages (page 2 of same CV).
     """
-    non_empty = [(idx + 1, clean_ocr_text(p)) for idx, p in enumerate(pages) if p and p.strip()]
+    non_empty = [(idx + 1 + page_offset, clean_ocr_text(p)) for idx, p in enumerate(pages) if p and p.strip()]
     if not non_empty:
         return []
 
-    if split_mode == "single" or len(non_empty) == 1:
+    if split_mode == "single" or (len(non_empty) == 1 and page_offset == 0 and len(pages) == 1):
         combined = "\n\n".join(txt for _, txt in non_empty)
         return [{"filename": base_filename, "text": combined}]
 
@@ -1223,7 +1223,7 @@ def split_multi_cv_pages(pages: List[str], base_filename: str, split_mode: str =
     for g in groups:
         p_list = g["pages"]
         label = f"Page {p_list[0]}" if len(p_list) == 1 else f"Pages {p_list[0]}-{p_list[-1]}"
-        fname = base_filename if len(groups) == 1 else f"{base_filename} [{label}]"
+        fname = base_filename if (len(groups) == 1 and page_offset == 0 and len(pages) == 1) else f"{base_filename} [{label}]"
         results.append({
             "filename": fname,
             "text": "\n\n".join(g["texts"])
