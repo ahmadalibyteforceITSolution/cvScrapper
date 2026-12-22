@@ -514,6 +514,12 @@ createApp({
                   const pageArr = [{ pageNum: 1, dataUrl: previewDataUrl }];
                   await PageStore.save(cand.id, pageArr);
                   await PageStore.save(cand.filename, pageArr);
+                  // Also persist live preview on server so "Original" opens from any tab/browser
+                  fetch(`/api/candidates/${cand.id}/pages`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ pages: pageArr })
+                  }).catch(() => {});
                 }
                 if ((i + 1) % 3 === 0 || i === scanFiles.length - 1) {
                   await fetchCandidates();
@@ -537,6 +543,12 @@ createApp({
                     if (imgs.length > 0) {
                       await PageStore.save(cand.id, imgs);
                       await PageStore.save(cand.filename, imgs);
+                      // Also persist live page previews on server
+                      fetch(`/api/candidates/${cand.id}/pages`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ pages: imgs })
+                      }).catch(() => {});
                     }
                   }
                 };
@@ -604,13 +616,52 @@ createApp({
       }
     };
 
-    // Load cached page images for a candidate
+    // Load cached page images for a candidate (IndexedDB first, then live server fallback)
     const loadCandidatePages = async (c) => {
       selectedPageImages.value = [];
       activePageIndex.value = 0;
       pageZoom.value = 1.0;
-      const imgs = (await PageStore.get(c.id)) || (await PageStore.get(c.filename)) || [];
+      let imgs = (await PageStore.get(c.id)) || (await PageStore.get(c.filename)) || [];
+      if (!imgs || imgs.length === 0) {
+        try {
+          const res = await fetch(`/api/candidates/${c.id}/pages`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data.pages && data.pages.length > 0) {
+              imgs = data.pages.map((p) => ({ pageNum: p.pageNum, dataUrl: p.url }));
+            }
+          }
+        } catch (_) {}
+      }
       selectedPageImages.value = imgs;
+      return imgs;
+    };
+
+    // Open original scanned page(s) directly in a new live browser tab with 1 click
+    const openLiveOriginalPage = async (c) => {
+      const imgs = await loadCandidatePages(c);
+      if (imgs && imgs.length > 0) {
+        const first = imgs[0];
+        if (first.dataUrl.startsWith("/api/")) {
+          window.open(first.dataUrl, "_blank");
+          return;
+        }
+        const w = window.open("", "_blank");
+        if (w) {
+          const imgHtml = imgs
+            .map((pg) => `<div style="margin:16px auto;text-align:center;"><div style="color:#cbd5e1;font:600 13px sans-serif;margin-bottom:8px;">${c.filename} — Page ${pg.pageNum}</div><img src="${pg.dataUrl}" style="max-width:100%;height:auto;border-radius:8px;box-shadow:0 10px 30px rgba(0,0,0,0.5);background:#fff;" /></div>`)
+            .join("");
+          w.document.write(
+            `<html><head><title>Original Scanned Page — ${c.name || c.filename}</title></head>` +
+            `<body style="margin:0;padding:16px;background:#0f172a;">${imgHtml}</body></html>`
+          );
+          w.document.close();
+          return;
+        }
+      }
+      // Fallback: open side-by-side drawer if no image cached yet
+      await openPageView(c);
+      showToast("Upload or scan the image/PDF in this browser to cache the live original page preview.", "error");
     };
 
     // Drawer management
@@ -830,6 +881,7 @@ createApp({
       updateCandidateStatus,
       openDrawer,
       openPageView,
+      openLiveOriginalPage,
       toggleScannedPane,
       closeDrawer,
       openImageInNewTab,

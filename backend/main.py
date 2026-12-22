@@ -2,9 +2,10 @@ import os
 import shutil
 import uuid
 import re
+import base64
 from typing import List, Optional, Any, Dict
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -31,16 +32,19 @@ if os.getenv("VERCEL"):
     UPLOAD_DIR = "/tmp/uploads"
     EXPORT_DIR = "/tmp/exports"
     SAMPLE_DIR = "/tmp/sample_cvs"
+    PREVIEW_DIR = "/tmp/page_previews"
 else:
     UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
     EXPORT_DIR = os.path.join(BASE_DIR, "exports")
     SAMPLE_DIR = os.path.join(BASE_DIR, "sample_cvs")
+    PREVIEW_DIR = os.path.join(BASE_DIR, "uploads", "page_previews")
 
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(EXPORT_DIR, exist_ok=True)
 os.makedirs(SAMPLE_DIR, exist_ok=True)
+os.makedirs(PREVIEW_DIR, exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 app = FastAPI(title="HR CV Intelligence & Rearrangement Dashboard", version="2.0.0")
@@ -116,6 +120,71 @@ def delete_candidate(candidate_id: str):
 def clear_all():
     db.clear_all_candidates()
     return {"status": "success", "message": "All candidates cleared from SQL database"}
+
+
+class PagePreviewItem(BaseModel):
+    pageNum: int
+    dataUrl: str
+
+
+class SavePagesPayload(BaseModel):
+    pages: List[PagePreviewItem]
+
+
+def _save_preview_pages(candidate_id: str, pages: List[PagePreviewItem]) -> int:
+    cand_dir = os.path.join(PREVIEW_DIR, re.sub(r'[^a-zA-Z0-9_-]', '', candidate_id))
+    os.makedirs(cand_dir, exist_ok=True)
+    saved = 0
+    for pg in pages:
+        if not pg.dataUrl or "," not in pg.dataUrl:
+            continue
+        try:
+            b64_data = pg.dataUrl.split(",", 1)[1]
+            raw = base64.b64decode(b64_data)
+            out_path = os.path.join(cand_dir, f"page_{int(pg.pageNum)}.jpg")
+            with open(out_path, "wb") as f:
+                f.write(raw)
+            saved += 1
+        except Exception as e:
+            print(f"Preview save error for {candidate_id} p{pg.pageNum}: {e}")
+    return saved
+
+
+@app.post("/api/candidates/{candidate_id}/pages")
+def upload_candidate_pages(candidate_id: str, payload: SavePagesPayload):
+    """Store scanned original page preview images for a candidate so they can be opened live."""
+    saved = _save_preview_pages(candidate_id, payload.pages)
+    return {"status": "success", "saved": saved}
+
+
+@app.get("/api/candidates/{candidate_id}/pages")
+def list_candidate_pages(candidate_id: str):
+    """List available live original scanned page URLs for a candidate."""
+    safe_id = re.sub(r'[^a-zA-Z0-9_-]', '', candidate_id)
+    cand_dir = os.path.join(PREVIEW_DIR, safe_id)
+    if not os.path.isdir(cand_dir):
+        return {"status": "success", "pages": []}
+    pages = []
+    for fname in sorted(os.listdir(cand_dir)):
+        m = re.match(r'^page_(\d+)\.jpg$', fname)
+        if m:
+            pnum = int(m.group(1))
+            pages.append({
+                "pageNum": pnum,
+                "url": f"/api/candidates/{safe_id}/page/{pnum}"
+            })
+    pages.sort(key=lambda x: x["pageNum"])
+    return {"status": "success", "pages": pages}
+
+
+@app.get("/api/candidates/{candidate_id}/page/{page_num}")
+def get_candidate_page_image(candidate_id: str, page_num: int):
+    """Serve the live original scanned CV page image directly in browser."""
+    safe_id = re.sub(r'[^a-zA-Z0-9_-]', '', candidate_id)
+    img_path = os.path.join(PREVIEW_DIR, safe_id, f"page_{int(page_num)}.jpg")
+    if not os.path.isfile(img_path):
+        raise HTTPException(status_code=404, detail="Scanned page image not found")
+    return FileResponse(img_path, media_type="image/jpeg")
 
 
 class ParseTextItem(BaseModel):
