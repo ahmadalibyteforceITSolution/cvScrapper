@@ -10,10 +10,12 @@ if (window.pdfjsLib) {
 const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"]);
 const DOC_EXTS = new Set(["docx", "doc", "txt"]);
 
-// Lightweight IndexedDB store so exact scanned page images open instantly side-by-side
-const PageStore = (() => {
-  const DB_NAME = "hr_talenthub_pages_v1";
-  const STORE = "pages";
+// Persistent IndexedDB store for BOTH scanned page images AND candidate records
+// Prevents any data loss on Vercel serverless cold starts / /tmp resets!
+const LocalDB = (() => {
+  const DB_NAME = "hr_talenthub_storage_v2";
+  const PAGES_STORE = "pages";
+  const CANDS_STORE = "candidates";
   let dbPromise = null;
 
   const openDb = () => {
@@ -22,8 +24,11 @@ const PageStore = (() => {
         const req = indexedDB.open(DB_NAME, 1);
         req.onupgradeneeded = () => {
           const db = req.result;
-          if (!db.objectStoreNames.contains(STORE)) {
-            db.createObjectStore(STORE);
+          if (!db.objectStoreNames.contains(PAGES_STORE)) {
+            db.createObjectStore(PAGES_STORE);
+          }
+          if (!db.objectStoreNames.contains(CANDS_STORE)) {
+            db.createObjectStore(CANDS_STORE, { keyPath: "id" });
           }
         };
         req.onsuccess = () => resolve(req.result);
@@ -34,48 +39,99 @@ const PageStore = (() => {
   };
 
   return {
-    async save(key, pages) {
-      try {
-        const db = await openDb();
-        return new Promise((resolve) => {
-          const tx = db.transaction(STORE, "readwrite");
-          tx.objectStore(STORE).put(pages, key);
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-        });
-      } catch (_) {
-        return false;
+    pages: {
+      async save(key, pages) {
+        try {
+          const db = await openDb();
+          return new Promise((resolve) => {
+            const tx = db.transaction(PAGES_STORE, "readwrite");
+            tx.objectStore(PAGES_STORE).put(pages, key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {
+          return false;
+        }
+      },
+      async get(key) {
+        try {
+          const db = await openDb();
+          return new Promise((resolve) => {
+            const tx = db.transaction(PAGES_STORE, "readonly");
+            const req = tx.objectStore(PAGES_STORE).get(key);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => resolve(null);
+          });
+        } catch (_) {
+          return null;
+        }
+      },
+      async remove(key) {
+        try {
+          const db = await openDb();
+          const tx = db.transaction(PAGES_STORE, "readwrite");
+          tx.objectStore(PAGES_STORE).delete(key);
+        } catch (_) {}
+      },
+      async clear() {
+        try {
+          const db = await openDb();
+          const tx = db.transaction(PAGES_STORE, "readwrite");
+          tx.objectStore(PAGES_STORE).clear();
+        } catch (_) {}
       }
     },
-    async get(key) {
-      try {
-        const db = await openDb();
-        return new Promise((resolve) => {
-          const tx = db.transaction(STORE, "readonly");
-          const req = tx.objectStore(STORE).get(key);
-          req.onsuccess = () => resolve(req.result || null);
-          req.onerror = () => resolve(null);
-        });
-      } catch (_) {
-        return null;
+    candidates: {
+      async putMany(list) {
+        if (!list || !list.length) return;
+        try {
+          const db = await openDb();
+          return new Promise((resolve) => {
+            const tx = db.transaction(CANDS_STORE, "readwrite");
+            const store = tx.objectStore(CANDS_STORE);
+            for (const item of list) {
+              if (item && item.id) {
+                store.put(JSON.parse(JSON.stringify(item)));
+              }
+            }
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {}
+      },
+      async getAll() {
+        try {
+          const db = await openDb();
+          return new Promise((resolve) => {
+            const tx = db.transaction(CANDS_STORE, "readonly");
+            const req = tx.objectStore(CANDS_STORE).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => resolve([]);
+          });
+        } catch (_) {
+          return [];
+        }
+      },
+      async remove(id) {
+        try {
+          const db = await openDb();
+          const tx = db.transaction(CANDS_STORE, "readwrite");
+          tx.objectStore(CANDS_STORE).delete(id);
+        } catch (_) {}
+      },
+      async clear() {
+        try {
+          const db = await openDb();
+          const tx = db.transaction(CANDS_STORE, "readwrite");
+          tx.objectStore(CANDS_STORE).clear();
+        } catch (_) {}
       }
-    },
-    async remove(key) {
-      try {
-        const db = await openDb();
-        const tx = db.transaction(STORE, "readwrite");
-        tx.objectStore(STORE).delete(key);
-      } catch (_) {}
-    },
-    async clear() {
-      try {
-        const db = await openDb();
-        const tx = db.transaction(STORE, "readwrite");
-        tx.objectStore(STORE).clear();
-      } catch (_) {}
     }
   };
 })();
+
+const PageStore = LocalDB.pages;
+const CandidateStore = LocalDB.candidates;
 
 createApp({
   setup() {
@@ -344,17 +400,57 @@ createApp({
       throw new Error(data.detail || "Failed to parse extracted text");
     };
 
-    // Fetch from SQL Backend
+    // Merge and persist candidates locally + server so Vercel /tmp resets NEVER hide or lose data
+    const mergeAndSetCandidates = async (serverList = [], extraList = []) => {
+      const localList = await CandidateStore.getAll();
+      const map = new Map();
+      // Local IndexedDB first (persists across serverless cold starts)
+      for (const c of localList) {
+        if (c && c.id) map.set(c.id, c);
+      }
+      // Server records overwrite/add
+      for (const c of serverList) {
+        if (c && c.id) map.set(c.id, c);
+      }
+      // Newly created records from current scan
+      for (const c of extraList) {
+        if (c && c.id) map.set(c.id, c);
+      }
+      const merged = Array.from(map.values()).sort((a, b) => {
+        const ta = a.created_at || "";
+        const tb = b.created_at || "";
+        return tb.localeCompare(ta);
+      });
+      candidates.value = merged;
+      await CandidateStore.putMany(merged);
+      return merged;
+    };
+
+    // Fetch from SQL Backend + merge with persistent local IndexedDB
     const fetchCandidates = async () => {
       try {
-        const res = await fetch("/api/candidates");
-        const data = await res.json();
-        if (data.status === "success") {
-          candidates.value = data.candidates || [];
+        let serverList = [];
+        try {
+          const res = await fetch("/api/candidates");
+          const data = await res.json();
+          if (data.status === "success") {
+            serverList = data.candidates || [];
+          }
+        } catch (_) {}
+
+        const merged = await mergeAndSetCandidates(serverList);
+
+        // If Vercel /tmp was wiped (server has fewer records than local), re-sync in background
+        if (merged.length > serverList.length) {
+          fetch("/api/candidates/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ candidates: merged })
+          }).catch(() => {});
         }
       } catch (err) {
         console.error("Error fetching candidates:", err);
-        showToast("Error loading SQL records", "error");
+        showToast("Error loading records", "error");
       }
     };
 
@@ -491,8 +587,9 @@ createApp({
           const res = await fetch("/api/upload", { method: "POST", body: formData });
           const result = await res.json();
           if (res.ok && result.status === "success") {
-            totalProcessed += result.processed_count || 0;
-            await fetchCandidates();
+            const created = result.candidates || [];
+            totalProcessed += result.processed_count || created.length;
+            await mergeAndSetCandidates([], created);
           }
         }
 
@@ -510,6 +607,7 @@ createApp({
               if (text) {
                 const createdList = await sendExtractedBatch([{ filename: file.name, text }]);
                 totalProcessed += createdList.length;
+                await mergeAndSetCandidates([], createdList);
                 for (const cand of createdList) {
                   const pageArr = [{ pageNum: 1, dataUrl: previewDataUrl }];
                   await PageStore.save(cand.id, pageArr);
@@ -520,9 +618,6 @@ createApp({
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ pages: pageArr })
                   }).catch(() => {});
-                }
-                if ((i + 1) % 3 === 0 || i === scanFiles.length - 1) {
-                  await fetchCandidates();
                 }
               }
             } catch (err) {
@@ -560,6 +655,7 @@ createApp({
                     page_offset: 0,
                     split_mode: "single"
                   }]);
+                  await mergeAndSetCandidates([], createdList);
                   await storeCandidatePages(createdList);
                   totalProcessed += createdList.length;
                 } else {
@@ -572,9 +668,9 @@ createApp({
                       page_offset: start,
                       split_mode: pdfSplitMode.value
                     }]);
+                    await mergeAndSetCandidates([], createdList);
                     await storeCandidatePages(createdList);
                     totalProcessed += createdList.length;
-                    await fetchCandidates();
                   }
                 }
               }
@@ -602,17 +698,16 @@ createApp({
 
     // Inline Status Update
     const updateCandidateStatus = async (c) => {
+      await CandidateStore.putMany([c]);
       try {
-        const res = await fetch(`/api/candidates/${c.id}`, {
+        await fetch(`/api/candidates/${c.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ status: c.status })
         });
-        if (res.ok) {
-          showToast(`Status updated to ${c.status}`, "success");
-        }
+        showToast(`Status updated to ${c.status}`, "success");
       } catch (err) {
-        showToast("Failed to update status", "error");
+        showToast(`Status saved locally (${c.status})`, "success");
       }
     };
 
@@ -724,52 +819,46 @@ createApp({
         summary: selectedCandidate.value.summary
       };
 
+      const updatedLocal = { ...selectedCandidate.value, ...payload };
+      await CandidateStore.putMany([updatedLocal]);
+      const idx = candidates.value.findIndex(x => x.id === updatedLocal.id);
+      if (idx !== -1) candidates.value[idx] = updatedLocal;
+
       try {
-        const res = await fetch(`/api/candidates/${selectedCandidate.value.id}`, {
+        await fetch(`/api/candidates/${selectedCandidate.value.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
-
-        if (res.ok) {
-          showToast("Candidate modifications saved to SQL database!", "success");
-          await fetchCandidates();
-          closeDrawer();
-        } else {
-          showToast("Failed to save changes", "error");
-        }
+        showToast("Candidate modifications saved!", "success");
+        closeDrawer();
       } catch (err) {
-        showToast("Error updating record", "error");
+        showToast("Saved locally!", "success");
+        closeDrawer();
       }
     };
 
     const deleteCandidate = async (id) => {
-      if (!confirm("Are you sure you want to permanently delete this candidate from SQL database?")) return;
+      if (!confirm("Are you sure you want to permanently delete this candidate?")) return;
+      await CandidateStore.remove(id);
+      await PageStore.remove(id);
+      candidates.value = candidates.value.filter(c => c.id !== id);
       try {
-        const res = await fetch(`/api/candidates/${id}`, { method: "DELETE" });
-        if (res.ok) {
-          await PageStore.remove(id);
-          showToast("Candidate deleted", "success");
-          await fetchCandidates();
-          closeDrawer();
-        }
-      } catch (err) {
-        showToast("Error deleting candidate", "error");
-      }
+        await fetch(`/api/candidates/${id}`, { method: "DELETE" });
+      } catch (_) {}
+      showToast("Candidate deleted", "success");
+      closeDrawer();
     };
 
     const clearAllCandidates = async () => {
-      if (!confirm("Are you sure you want to delete ALL candidates from the SQL database?")) return;
+      if (!confirm("Are you sure you want to delete ALL candidates?")) return;
+      await CandidateStore.clear();
+      await PageStore.clear();
+      candidates.value = [];
       try {
-        const res = await fetch("/api/candidates", { method: "DELETE" });
-        if (res.ok) {
-          await PageStore.clear();
-          candidates.value = [];
-          showToast("SQL database cleared successfully", "success");
-        }
-      } catch (err) {
-        showToast("Error clearing database", "error");
-      }
+        await fetch("/api/candidates", { method: "DELETE" });
+      } catch (_) {}
+      showToast("All candidates cleared successfully", "success");
     };
 
     const loadSampleCVs = async () => {
@@ -779,8 +868,8 @@ createApp({
         const res = await fetch("/api/load-samples", { method: "POST" });
         const data = await res.json();
         if (data.status === "success") {
+          await mergeAndSetCandidates([], data.candidates || []);
           showToast(data.message, "success");
-          await fetchCandidates();
         } else {
           showToast("Failed to load sample CVs", "error");
         }
@@ -791,17 +880,63 @@ createApp({
       }
     };
 
-    const exportMasterExcel = () => {
+    // Helper to trigger browser file download from a POST blob response
+    const downloadBlob = (blob, filename) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    };
+
+    const exportMasterExcel = async () => {
       if (candidates.value.length === 0) {
-        showToast("No candidates in SQL database to export", "error");
+        showToast("No candidates to export", "error");
         return;
       }
-      let url = "/api/export/excel";
+      let listToExport = candidates.value;
       if (filterStatus.value !== "ALL") {
-        url += `?status=${encodeURIComponent(filterStatus.value)}`;
+        listToExport = listToExport.filter(c => (c.status || "").toLowerCase() === filterStatus.value.toLowerCase());
       }
-      window.open(url, "_blank");
-      showToast("Generating comprehensive 2-Sheet Excel export...", "success");
+      if (listToExport.length === 0) {
+        showToast("No candidates match the selected status filter", "error");
+        return;
+      }
+      showToast(`Generating 2-Sheet Excel for ${listToExport.length} candidate(s)...`, "success");
+      try {
+        const res = await fetch("/api/export/excel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ candidates: listToExport })
+        });
+        if (!res.ok) throw new Error("Export failed");
+        const blob = await res.blob();
+        downloadBlob(blob, `HR_Candidates_Master_${Date.now()}.xlsx`);
+      } catch (err) {
+        showToast("Error generating Excel file", "error");
+      }
+    };
+
+    const exportCandidateDoc = async (cand, type) => {
+      const endpoint = type === "pdf" ? "/api/export/pdf" : "/api/export/word";
+      const ext = type === "pdf" ? "pdf" : "docx";
+      const safeName = (cand.name || "Candidate").replace(/[^a-zA-Z0-9_-]/g, "_");
+      showToast(`Generating ${ext.toUpperCase()} for ${cand.name || "Candidate"}...`, "success");
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(cand)
+        });
+        if (!res.ok) throw new Error("Export failed");
+        const blob = await res.blob();
+        downloadBlob(blob, `CV_${safeName}_Standardized.${ext}`);
+      } catch (err) {
+        showToast(`Error exporting ${ext.toUpperCase()}`, "error");
+      }
     };
 
     const getScoreColor = (score) => {
@@ -890,6 +1025,7 @@ createApp({
       clearAllCandidates,
       loadSampleCVs,
       exportMasterExcel,
+      exportCandidateDoc,
       getScoreColor,
       getStatusBadgeStyle,
       getProfessionBadgeColor

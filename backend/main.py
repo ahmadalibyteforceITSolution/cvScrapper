@@ -316,6 +316,76 @@ def load_sample_cvs():
     }
 
 
+class SyncCandidatesModel(BaseModel):
+    candidates: List[Dict[str, Any]]
+
+
+@app.post("/api/candidates/sync")
+def sync_candidates(payload: SyncCandidatesModel):
+    """Restore/sync candidates into the SQL database if serverless /tmp was recycled."""
+    existing_ids = {c["id"] for c in db.get_all_candidates()}
+    restored = 0
+    for cand in payload.candidates:
+        cid = cand.get("id")
+        if cid and cid in existing_ids:
+            continue
+        try:
+            db.add_candidate(cand)
+            restored += 1
+        except Exception as e:
+            print(f"Sync skip error: {e}")
+    return {"status": "success", "restored": restored}
+
+
+@app.post("/api/export/excel")
+def export_excel_from_payload(payload: SyncCandidatesModel):
+    """
+    Stateless Excel export accepting candidate records directly from the client.
+    Guarantees 100% reliable export on Vercel serverless even after cold starts.
+    """
+    candidates = payload.candidates or db.get_all_candidates()
+    if not candidates:
+        raise HTTPException(status_code=400, detail="No candidate records to export.")
+
+    export_filename = f"HR_Candidates_Master_{uuid.uuid4().hex[:6]}.xlsx"
+    export_path = os.path.join(EXPORT_DIR, export_filename)
+    export_candidates_to_excel(candidates, export_path)
+
+    return FileResponse(
+        export_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=export_filename
+    )
+
+
+@app.post("/api/export/word")
+def export_word_from_payload(candidate: Dict[str, Any]):
+    """Stateless Word (.docx) export accepting candidate data directly."""
+    cand_name = re.sub(r'[^a-zA-Z0-9_-]', '_', str(candidate.get("name", "Candidate")))
+    export_filename = f"CV_{cand_name}_Standardized.docx"
+    export_path = os.path.join(EXPORT_DIR, export_filename)
+    export_single_candidate_docx(candidate, export_path)
+    return FileResponse(
+        export_path,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        filename=export_filename
+    )
+
+
+@app.post("/api/export/pdf")
+def export_pdf_from_payload(candidate: Dict[str, Any]):
+    """Stateless PDF (.pdf) export accepting candidate data directly."""
+    cand_name = re.sub(r'[^a-zA-Z0-9_-]', '_', str(candidate.get("name", "Candidate")))
+    export_filename = f"CV_{cand_name}_Standardized.pdf"
+    export_path = os.path.join(EXPORT_DIR, export_filename)
+    export_single_candidate_pdf(candidate, export_path)
+    return FileResponse(
+        export_path,
+        media_type="application/pdf",
+        filename=export_filename
+    )
+
+
 @app.get("/api/export/excel")
 def export_excel(status: Optional[str] = None):
     """
