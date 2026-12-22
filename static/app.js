@@ -72,16 +72,28 @@ const LocalDB = (() => {
       async remove(key) {
         try {
           const db = await openDb();
-          const tx = db.transaction(PAGES_STORE, "readwrite");
-          tx.objectStore(PAGES_STORE).delete(key);
-        } catch (_) {}
+          return new Promise((resolve) => {
+            const tx = db.transaction(PAGES_STORE, "readwrite");
+            tx.objectStore(PAGES_STORE).delete(key);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {
+          return false;
+        }
       },
       async clear() {
         try {
           const db = await openDb();
-          const tx = db.transaction(PAGES_STORE, "readwrite");
-          tx.objectStore(PAGES_STORE).clear();
-        } catch (_) {}
+          return new Promise((resolve) => {
+            const tx = db.transaction(PAGES_STORE, "readwrite");
+            tx.objectStore(PAGES_STORE).clear();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {
+          return false;
+        }
       }
     },
     candidates: {
@@ -118,16 +130,28 @@ const LocalDB = (() => {
       async remove(id) {
         try {
           const db = await openDb();
-          const tx = db.transaction(CANDS_STORE, "readwrite");
-          tx.objectStore(CANDS_STORE).delete(id);
-        } catch (_) {}
+          return new Promise((resolve) => {
+            const tx = db.transaction(CANDS_STORE, "readwrite");
+            tx.objectStore(CANDS_STORE).delete(id);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {
+          return false;
+        }
       },
       async clear() {
         try {
           const db = await openDb();
-          const tx = db.transaction(CANDS_STORE, "readwrite");
-          tx.objectStore(CANDS_STORE).clear();
-        } catch (_) {}
+          return new Promise((resolve) => {
+            const tx = db.transaction(CANDS_STORE, "readwrite");
+            tx.objectStore(CANDS_STORE).clear();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          });
+        } catch (_) {
+          return false;
+        }
       }
     }
   };
@@ -160,15 +184,38 @@ createApp({
     const activePageIndex = ref(0);
     const pageZoom = ref(1.0);
     const staticPreviewManifest = ref({});
+    let manifestLoadPromise = null;
+
+    // Track explicitly deleted candidate IDs in localStorage so deleted profiles stay deleted across cold starts
+    const DELETED_KEY = "hr_talenthub_deleted_ids_v1";
+    const getDeletedIds = () => {
+      try {
+        return new Set(JSON.parse(localStorage.getItem(DELETED_KEY) || "[]"));
+      } catch (_) {
+        return new Set();
+      }
+    };
+    const markDeletedId = (id) => {
+      const s = getDeletedIds();
+      s.add(id);
+      try { localStorage.setItem(DELETED_KEY, JSON.stringify(Array.from(s))); } catch (_) {}
+    };
+    const clearDeletedIds = () => {
+      try { localStorage.removeItem(DELETED_KEY); } catch (_) {}
+    };
 
     // Load bundled static preview manifest once (for instant live original previews on Vercel CDN)
-    const loadStaticPreviewManifest = async () => {
-      try {
-        const res = await fetch("/previews/manifest.json");
-        if (res.ok) {
-          staticPreviewManifest.value = await res.json();
-        }
-      } catch (_) {}
+    const loadStaticPreviewManifest = () => {
+      if (!manifestLoadPromise) {
+        manifestLoadPromise = fetch("/previews/manifest.json")
+          .then((res) => (res.ok ? res.json() : {}))
+          .then((data) => {
+            staticPreviewManifest.value = data || {};
+            return staticPreviewManifest.value;
+          })
+          .catch(() => ({}));
+      }
+      return manifestLoadPromise;
     };
 
     const toastMessage = ref("");
@@ -427,19 +474,23 @@ createApp({
 
     // Merge and persist candidates locally + server so Vercel /tmp resets NEVER hide or lose data
     const mergeAndSetCandidates = async (serverList = [], extraList = []) => {
+      const deletedSet = getDeletedIds();
       const localList = await CandidateStore.getAll();
       const map = new Map();
       // Local IndexedDB first (persists across serverless cold starts)
       for (const c of localList) {
-        if (c && c.id) map.set(c.id, c);
+        if (c && c.id && !deletedSet.has(c.id)) map.set(c.id, c);
       }
-      // Server records overwrite/add
+      // Server records overwrite/add (skip explicitly deleted ones)
       for (const c of serverList) {
-        if (c && c.id) map.set(c.id, c);
+        if (c && c.id && !deletedSet.has(c.id)) map.set(c.id, c);
       }
       // Newly created records from current scan
       for (const c of extraList) {
-        if (c && c.id) map.set(c.id, c);
+        if (c && c.id) {
+          deletedSet.delete(c.id);
+          map.set(c.id, c);
+        }
       }
       const merged = Array.from(map.values()).sort((a, b) => {
         const ta = a.created_at || "";
@@ -743,8 +794,11 @@ createApp({
       activePageIndex.value = 0;
       pageZoom.value = 1.0;
       let imgs = (await PageStore.get(c.id)) || (await PageStore.get(c.filename)) || [];
-      if ((!imgs || imgs.length === 0) && staticPreviewManifest.value[c.id]) {
-        imgs = staticPreviewManifest.value[c.id].map((p) => ({ pageNum: p.pageNum, dataUrl: p.url }));
+      if (!imgs || imgs.length === 0) {
+        const manifest = await loadStaticPreviewManifest();
+        if (manifest && manifest[c.id]) {
+          imgs = manifest[c.id].map((p) => ({ pageNum: p.pageNum, dataUrl: p.url }));
+        }
       }
       if (!imgs || imgs.length === 0) {
         try {
@@ -868,21 +922,27 @@ createApp({
 
     const deleteCandidate = async (id) => {
       if (!confirm("Are you sure you want to permanently delete this candidate?")) return;
+      markDeletedId(id);
       await CandidateStore.remove(id);
       await PageStore.remove(id);
       candidates.value = candidates.value.filter(c => c.id !== id);
+      closeDrawer();
       try {
         await fetch(`/api/candidates/${id}`, { method: "DELETE" });
       } catch (_) {}
+      await fetchCandidates();
       showToast("Candidate deleted", "success");
-      closeDrawer();
     };
 
     const clearAllCandidates = async () => {
       if (!confirm("Are you sure you want to delete ALL candidates?")) return;
+      for (const c of candidates.value) {
+        if (c && c.id) markDeletedId(c.id);
+      }
       await CandidateStore.clear();
       await PageStore.clear();
       candidates.value = [];
+      closeDrawer();
       try {
         await fetch("/api/candidates", { method: "DELETE" });
       } catch (_) {}
@@ -893,6 +953,7 @@ createApp({
       isUploading.value = true;
       uploadStatusMessage.value = "Restoring saved CV database...";
       try {
+        clearDeletedIds();
         const res = await fetch("/api/restore-bundled", { method: "POST" });
         const data = await res.json();
         if (res.ok && data.status === "success") {
