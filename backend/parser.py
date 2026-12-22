@@ -156,7 +156,36 @@ TITLE_DISALLOWED_WORDS = {
     "dubai", "uae", "saudi", "arabia", "riyadh", "london", "uk", "usa", "dha", "phase", "town", "city",
     "road", "street", "house", "block", "sector", "colony", "garden", "park", "society",
     "site", "measurement", "analysis", "management", "construction", "design", "drawing", "drawings",
-    "planning", "supervision", "estimation", "surveying", "modeling", "visualization", "drafting"
+    "planning", "supervision", "estimation", "surveying", "modeling", "visualization", "drafting",
+    # Institutions, organizations, software, personal-info labels (prevent false names)
+    "school", "college", "university", "institute", "academy", "high", "model", "government", "govt",
+    "cantt", "board", "kpbte", "bise", "associates", "company", "pvt", "ltd", "limited", "center", "centre",
+    "hospital", "clinic", "studio", "builders", "developers", "enterprises", "solutions", "group", "agency",
+    "foundation", "trust", "bank", "adobe", "photoshop", "illustrator", "lumion", "enscape", "vray", "max",
+    "microsoft", "office", "word", "excel", "powerpoint", "canva", "corel", "figma", "python", "java",
+    "religion", "muslim", "islam", "christian", "nationality", "pakistani", "marital", "single", "married",
+    "gender", "male", "female", "objectives", "creative", "annual", "art", "arts", "exhibition", "emergency",
+    "student", "science", "commerce", "computer", "technology", "engineering", "available", "request",
+    "biography", "cont", "consulation", "consultation", "culture", "for", "and", "the", "of", "with"
+}
+
+HONORIFIC_PREFIXES = {"mr", "ms", "mrs", "miss", "dr", "engr", "ar", "prof"}
+
+COMMON_PAK_FIRST_NAMES = {
+    "muhammad", "mohammad", "mohammed", "ahmad", "ahmed", "ali", "usman", "umar", "omar", "bilal",
+    "hamza", "hassan", "hasan", "hussain", "husain", "salman", "waqar", "farhan", "imran", "kamran",
+    "adnan", "irfan", "rizwan", "arslan", "arsalan", "danish", "faisal", "faizan", "fahad", "furqan",
+    "haris", "huzaifa", "ibrahim", "ismail", "junaid", "kashif", "khalid", "majid", "maqbool", "maqsood",
+    "mudassir", "mudassar", "muzammil", "nadeem", "naeem", "nasir", "naveed", "noman", "nouman", "qasim",
+    "rafiq", "rashid", "rehan", "saad", "saeed", "sajid", "sajjad", "saqib", "shahid", "shahrukh", "shahzad",
+    "shoaib", "sohail", "suleman", "syed", "tahir", "talha", "tariq", "tayyab", "umair", "uzair", "waleed",
+    "waqas", "waseem", "yasir", "zain", "zeeshan", "zubair", "abdul", "abdur", "abuzar", "adil", "afaq",
+    "ameer", "amir", "asim", "aslam", "ayaz", "azhar", "babar", "basit", "faiz", "hafeez", "haider", "hammad",
+    "ayesha", "aisha", "amina", "amna", "anosh", "arooj", "ayza", "fatima", "hina", "iqra", "javeria",
+    "kashaf", "khadija", "khizra", "kinza", "laiba", "maha", "maham", "mahwish", "maria", "mariam", "maryam",
+    "mehreen", "mehwish", "nadiya", "nadia", "nimra", "noor", "rabia", "rida", "rimsha", "ruba", "saba",
+    "sadia", "sana", "sania", "sara", "sarah", "saumana", "sehresh", "shanza", "sidra", "sumaira", "tuba",
+    "urooj", "yasmeen", "zainab", "zara", "zoya", "rayan", "mian", "rana", "malik", "ch", "chaudhry", "sheikh"
 }
 
 MONTH_PATTERN = r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
@@ -384,45 +413,196 @@ def extract_raw_text_and_links(file_path: str):
     return raw_text, found_links
 
 
+def _is_valid_name_words(words: List[str]) -> bool:
+    """Validate that a list of tokens looks like a real person's name (not a header, school, skill, or OCR garbage)."""
+    if not (2 <= len(words) <= 4):
+        return False
+    # Reject if first word is a single letter (e.g. "I Architure Student")
+    if len(words[0]) < 2:
+        return False
+    # Reject if more than one single-letter token or any token has non-alpha
+    if sum(1 for w in words if len(w) == 1) > 1:
+        return False
+    if any(not w.isalpha() for w in words):
+        return False
+    # Reject if any word is a disallowed non-name keyword
+    if any(w.lower() in TITLE_DISALLOWED_WORDS for w in words):
+        return False
+    # Reject short garbage like "Cont T" or "Ab Cd"
+    if sum(len(w) for w in words) < 6:
+        return False
+    # At least one word should have >= 3 letters
+    if max(len(w) for w in words) < 3:
+        return False
+    return True
+
+
+def _strip_honorifics(words: List[str]) -> List[str]:
+    while words and words[0].lower().rstrip('.') in HONORIFIC_PREFIXES:
+        words = words[1:]
+    return words
+
+
+def _name_from_email(email: Optional[str]) -> Optional[str]:
+    """Derive a clean candidate name from an email username when OCR missed the header name."""
+    if not email or "@" not in email:
+        return None
+    local = email.split("@")[0].lower()
+    # Strip trailing/embedded digits and common non-name tags
+    local_clean = re.sub(r'\b(ar|engr|arch|architect|official|design|work|info|cv|hr|pk|dev|eng|civil)\b', ' ', re.sub(r'[._\-]+', ' ', local))
+    local_clean = re.sub(r'\d+', ' ', local_clean)
+    local_clean = re.sub(r'\s+', ' ', local_clean).strip()
+
+    # Case 1: Already separated into 2-3 words (e.g. "saumana.junaid", "maqsood66ahmed")
+    parts = [p for p in local_clean.split() if len(p) >= 2 and p.isalpha() and p not in TITLE_DISALLOWED_WORDS]
+    if 2 <= len(parts) <= 3:
+        return " ".join(p.capitalize() for p in parts)
+
+    # Case 2: Concatenated known first name + surname (e.g. "ayzafarooq", "hassankhalil", "farhanrajpoot", "syedfakhar")
+    if len(parts) == 1 and len(parts[0]) >= 6:
+        token = parts[0]
+        # Strip leading/trailing role prefixes stuck to name
+        for prefix in ("architect", "engr", "arch", "mian", "syed", "rana", "malik"):
+            if token.startswith(prefix) and len(token) - len(prefix) >= 4:
+                if prefix in ("mian", "syed", "rana", "malik"):
+                    return f"{prefix.capitalize()} {token[len(prefix):].capitalize()}"
+                token = token[len(prefix):]
+                break
+        for fname in sorted(COMMON_PAK_FIRST_NAMES, key=len, reverse=True):
+            if token.startswith(fname) and len(token) - len(fname) >= 3:
+                rest = token[len(fname):]
+                if rest.isalpha() and rest not in TITLE_DISALLOWED_WORDS:
+                    return f"{fname.capitalize()} {rest.capitalize()}"
+        # Single clean known first name (e.g. "yasmeen")
+        if token in COMMON_PAK_FIRST_NAMES:
+            return token.capitalize()
+
+    return None
+
+
 def extract_candidate_name(text: str, filename: str = "") -> str:
     lines = [line.strip() for line in text.split("\n") if line.strip()]
+    email = extract_email(text)
+    email_local = email.split("@")[0].lower() if email and "@" in email else ""
 
     # 1. Explicit "Name: <Candidate Name>" anywhere in top 25 lines
     top_block = "\n".join(lines[:25])
     name_match = re.search(r'(?i)(?:full\s+name|candidate\s+name|name)\s*[:\-]\s*([A-Za-z][A-Za-z.\s]{2,40})', top_block)
     if name_match:
         cand = re.sub(r'\s+', ' ', name_match.group(1)).strip(' .:-')
-        words = [w for w in cand.split() if w.isalpha() or (len(w) == 2 and w.endswith('.'))]
-        if 2 <= len(words) <= 4 and not any(w.lower().rstrip('.') in TITLE_DISALLOWED_WORDS for w in words):
+        words = _strip_honorifics([w.strip('.') for w in cand.split() if w.strip('.')])
+        if _is_valid_name_words(words):
             return " ".join([w.capitalize() if len(w) > 1 else w.upper() for w in words])
 
-    # 2. Inspect top 15 lines of the document (handles ALL CAPS, Title Case, and OCR noise)
-    for line in lines[:15]:
+    # 2. Collect candidate name hypotheses from top 18 lines and score them
+    candidates: List[Tuple[int, str]] = []
+
+    for idx, line in enumerate(lines[:18]):
         low = line.lower().strip(' :|-•')
-        if not low or len(line) > 55:
+        if not low or len(line) > 70:
             continue
-        # Skip lines with emails, URLs, or lots of digits (phone numbers, dates like 26/Nov, 2025)
         if "@" in line or "http" in low or len(re.findall(r'\d', line)) >= 2:
             continue
         if low in ["curriculum vitae", "resume", "cv", "profile", "executive summary", "contact", "summary"]:
             continue
 
-        # Strip punctuation and check candidate name tokens
-        cleaned = re.sub(r'[^a-zA-Z\s.]', ' ', line)
-        cleaned = re.sub(r'\s+', ' ', cleaned).strip()
-        words = [w.strip('.') for w in cleaned.split() if w.strip('.')]
+        # Handle "Name, Job Title" or "Name | Job Title" on the same line
+        segments = [line]
+        if any(sep in line for sep in [",", "|", "—", " - "]):
+            first_seg = re.split(r'[,|—]|\s-\s', line)[0].strip()
+            if first_seg and first_seg != line:
+                segments.insert(0, first_seg)
 
-        if 2 <= len(words) <= 4:
-            # Skip if any word is a disallowed header, job title, or city/country
-            if any(w.lower() in TITLE_DISALLOWED_WORDS for w in words):
-                continue
-            # Ensure words are real alphabetic tokens (at least 2 chars except single middle initial)
-            if sum(1 for w in words if len(w) == 1) > 1:
-                continue
-            if all(w.istitle() or w.isupper() for w in words):
-                return " ".join([w.capitalize() if len(w) > 1 else w.upper() for w in words])
+        for seg in segments:
+            # Separate stuck honorifics like "MR.ABDULLAH" -> "MR ABDULLAH"
+            seg_norm = re.sub(r'(?i)\b(mr|ms|mrs|dr|engr|ar)\.\s*', r'\1 ', seg)
+            cleaned = re.sub(r'[^a-zA-Z\s]', ' ', seg_norm)
+            cleaned = re.sub(r'\s+', ' ', cleaned).strip()
+            words = _strip_honorifics([w for w in cleaned.split() if w])
 
-    # 3. Fallback: Parse from filename ONLY if filename looks like a person's name (not Scanned_2026...)
+            if _is_valid_name_words(words):
+                # Require title-case or ALL-CAPS words (not lowercase prose)
+                if not all(w[0].isupper() for w in words):
+                    continue
+                score = 50 - idx * 2
+                # Huge boost if ALL CAPS header or matches email username or known first name
+                if all(w.isupper() for w in words):
+                    score += 15
+                if words[0].lower() in COMMON_PAK_FIRST_NAMES:
+                    score += 25
+                if email_local and any(len(w) >= 4 and w.lower() in email_local for w in words):
+                    score += 35
+                # Slight boost if next line looks like a job title or contact info
+                if idx + 1 < len(lines):
+                    nxt = lines[idx + 1].lower()
+                    if any(k in nxt for k in ["architect", "engineer", "designer", "draftsman", "supervisor", "manager", "developer", "teacher", "educator", "@", "+92", "03"]):
+                        score += 15
+                formatted = " ".join([w.capitalize() if len(w) > 1 else w.upper() for w in words])
+                candidates.append((score, formatted))
+                break
+
+        # 2b. Check stacked 2-line ALL-CAPS / Title-Case names (e.g. "FARHAN" on line i, "ARSHAD" on line i+1)
+        if idx + 1 < min(12, len(lines)):
+            w1 = re.sub(r'[^a-zA-Z]', '', line)
+            w2 = re.sub(r'[^a-zA-Z]', '', lines[idx + 1])
+            if (
+                len(line.split()) == 1 and len(lines[idx + 1].split()) == 1
+                and len(w1) >= 3 and len(w2) >= 3
+                and (w1.isupper() or w1.istitle()) and (w2.isupper() or w2.istitle())
+                and _is_valid_name_words([w1, w2])
+            ):
+                score = 55 - idx * 2
+                if w1.isupper() and w2.isupper():
+                    score += 15
+                if w1.lower() in COMMON_PAK_FIRST_NAMES:
+                    score += 25
+                if email_local and (w1.lower() in email_local or w2.lower() in email_local):
+                    score += 35
+                candidates.append((score, f"{w1.capitalize()} {w2.capitalize()}"))
+
+        # 2c. Single-word ALL-CAPS / prefixed name directly above a job title (e.g. "SHAHRUKH\nArchitect", "MR.ABDULLAH\nChemical Engineer")
+        if idx < 6 and idx + 1 < len(lines):
+            seg_norm = re.sub(r'(?i)\b(mr|ms|mrs|dr|engr|ar)\.\s*', '', line)
+            single = re.sub(r'[^a-zA-Z]', '', seg_norm)
+            nxt = lines[idx + 1].lower()
+            if (
+                len(seg_norm.split()) == 1 and len(single) >= 4
+                and single.isupper() and single.lower() not in TITLE_DISALLOWED_WORDS
+                and any(k in nxt for k in ["architect", "engineer", "designer", "draftsman", "supervisor", "manager", "developer", "teacher", "educator", "archi/"])
+            ):
+                score = 60 - idx * 2
+                if single.lower() in COMMON_PAK_FIRST_NAMES:
+                    score += 20
+                if email_local and single.lower() in email_local:
+                    score += 30
+                candidates.append((score, single.capitalize()))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        best_score, best_name = candidates[0]
+
+        # If an email is present, verify whether best_name matches the email username.
+        # If it does NOT match the email and we can cleanly extract a name from the email,
+        # prefer the email-derived name (unless best_name is a very strong verified person name).
+        if email_local:
+            name_tokens = [w.lower() for w in best_name.split() if len(w) >= 3]
+            matches_email = any(
+                (t in email_local) or (len(t) >= 4 and t[:4] in email_local)
+                for t in name_tokens
+            )
+            if not matches_email:
+                email_name = _name_from_email(email)
+                if email_name:
+                    return email_name
+
+        return best_name
+
+    # 3. Fallback: Derive clean name from candidate's email address
+    email_name = _name_from_email(email)
+    if email_name:
+        return email_name
+
+    # 4. Fallback: Parse from filename ONLY if filename looks like a person's name (not Scanned_2026...)
     if filename:
         base = os.path.splitext(os.path.basename(filename))[0]
         if not re.match(r'(?i)^(scanned|scan|img|image|photo|doc|document|cv|resume|page|whatsapp)[_\-\s\d]*', base):
@@ -446,8 +626,8 @@ def extract_email(text: str) -> Optional[str]:
     match = re.search(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:\.[a-zA-Z]{2,})?', normalized)
     if match:
         email = match.group(0).strip().rstrip('.,;:')
-        # Fix common OCR typos in gmail
-        email = re.sub(r'@gma[ij1l]{1,3}\.com$', '@gmail.com', email, flags=re.I)
+        # Fix common OCR typos in gmail domains (gmait, gtnail, grnall, grnait, gmajj, .cotn, .cont)
+        email = re.sub(r'@(?:gma[ij1lt]{1,3}|gtnail|grna[il1t]{1,2}|gnail|wnail)\.(?:com|cotn|cont|con)$', '@gmail.com', email, flags=re.I)
         return email.lower()
     return None
 
