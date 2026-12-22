@@ -13,10 +13,13 @@ const DOC_EXTS = new Set(["docx", "doc", "txt"]);
 // Persistent IndexedDB store for BOTH scanned page images AND candidate records
 // Prevents any data loss on Vercel serverless cold starts / /tmp resets!
 const LocalDB = (() => {
-  const DB_NAME = "hr_talenthub_storage_v2";
+  const DB_NAME = "hr_talenthub_storage_v3";
   const PAGES_STORE = "pages";
   const CANDS_STORE = "candidates";
   let dbPromise = null;
+
+  // Clean up old v2 cache so previously uploaded/sample CVs are removed
+  try { indexedDB.deleteDatabase("hr_talenthub_storage_v2"); } catch (_) {}
 
   const openDb = () => {
     if (!dbPromise) {
