@@ -122,6 +122,19 @@ def clear_all():
     return {"status": "success", "message": "All candidates cleared from SQL database"}
 
 
+@app.post("/api/restore-bundled")
+def restore_bundled_database():
+    """Restore the bundled scanned CVs database (hr_dashboard.sqlite3) into the active DB."""
+    restored = db.restore_bundled_db()
+    candidates = db.get_all_candidates()
+    return {
+        "status": "success",
+        "message": f"Restored {len(candidates)} candidate profile(s) from saved database",
+        "restored_count": restored,
+        "candidates": candidates
+    }
+
+
 class PagePreviewItem(BaseModel):
     pageNum: int
     dataUrl: str

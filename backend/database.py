@@ -369,6 +369,31 @@ def clear_all_candidates():
         conn.close()
 
 
+def restore_bundled_db() -> int:
+    """Restore all candidates from bundled hr_dashboard.sqlite3 into the active database."""
+    if not os.path.exists(BUNDLED_SQLITE_PATH):
+        return 0
+    if DB_TYPE == "sqlite":
+        if os.path.abspath(SQLITE_PATH) != os.path.abspath(BUNDLED_SQLITE_PATH):
+            shutil.copy2(BUNDLED_SQLITE_PATH, SQLITE_PATH)
+        return len(get_all_candidates())
+    # For Postgres / MySQL: read rows from bundled SQLite and insert into cloud DB
+    src = sqlite3.connect(BUNDLED_SQLITE_PATH)
+    src.row_factory = sqlite3.Row
+    try:
+        rows = [row_to_dict(r) for r in src.execute("SELECT * FROM candidates").fetchall()]
+    finally:
+        src.close()
+    count = 0
+    for r in rows:
+        try:
+            add_candidate(r)
+            count += 1
+        except Exception:
+            pass
+    return count
+
+
 # Ensure SQL table exists on import
 try:
     init_db()

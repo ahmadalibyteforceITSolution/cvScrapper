@@ -889,6 +889,27 @@ createApp({
       showToast("All candidates cleared successfully", "success");
     };
 
+    const restoreBundledDB = async () => {
+      isUploading.value = true;
+      uploadStatusMessage.value = "Restoring saved CV database...";
+      try {
+        const res = await fetch("/api/restore-bundled", { method: "POST" });
+        const data = await res.json();
+        if (res.ok && data.status === "success") {
+          await CandidateStore.clear();
+          candidates.value = data.candidates || [];
+          await CandidateStore.putMany(candidates.value);
+          showToast(data.message || `Restored ${candidates.value.length} candidates!`, "success");
+        } else {
+          showToast("Failed to restore saved database", "error");
+        }
+      } catch (err) {
+        showToast("Error restoring saved database", "error");
+      } finally {
+        isUploading.value = false;
+      }
+    };
+
     const loadSampleCVs = async () => {
       isUploading.value = true;
       uploadStatusMessage.value = "Scraping sample CVs and saving into SQL database...";
@@ -1051,6 +1072,7 @@ createApp({
       saveCandidate,
       deleteCandidate,
       clearAllCandidates,
+      restoreBundledDB,
       loadSampleCVs,
       exportMasterExcel,
       exportCandidateDoc,
