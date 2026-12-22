@@ -385,19 +385,30 @@ createApp({
       return { pageTexts, pagePreviews };
     };
 
-    // Send extracted text items to backend /api/parse-text and return created candidates
-    const sendExtractedBatch = async (items) => {
+    // Send extracted text items to backend /api/parse-text with automatic retry on transient Vercel errors
+    const sendExtractedBatch = async (items, retries = 2) => {
       if (!items.length) return [];
-      const res = await fetch("/api/parse-text", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ items })
-      });
-      const data = await res.json();
-      if (res.ok && data.status === "success") {
-        return data.candidates || [];
+      let lastErr = null;
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const res = await fetch("/api/parse-text", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ items })
+          });
+          const data = await res.json();
+          if (res.ok && data.status === "success") {
+            return data.candidates || [];
+          }
+          lastErr = new Error(data.detail || "Failed to parse extracted text");
+        } catch (err) {
+          lastErr = err;
+        }
+        if (attempt < retries) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        }
       }
-      throw new Error(data.detail || "Failed to parse extracted text");
+      throw lastErr || new Error("Failed to parse extracted text");
     };
 
     // Merge and persist candidates locally + server so Vercel /tmp resets NEVER hide or lose data
