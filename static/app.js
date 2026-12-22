@@ -1,5 +1,14 @@
-// HR TalentHub Vue 3 Application
+// HR TalentHub Vue 3 Application with Client-Side Image & Multi-Image PDF OCR
 const { createApp, ref, computed, onMounted } = Vue;
+
+// Configure PDF.js worker if loaded
+if (window.pdfjsLib) {
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
+const IMAGE_EXTS = new Set(["jpg", "jpeg", "png", "webp", "bmp", "tif", "tiff"]);
+const DOC_EXTS = new Set(["docx", "doc", "txt"]);
 
 createApp({
   setup() {
@@ -13,12 +22,192 @@ createApp({
     const isDragging = ref(false);
     const isUploading = ref(false);
     const uploadStatusMessage = ref("");
+    const ocrSubMessage = ref("");
+    const ocrProgress = ref(0);
+    const pdfSplitMode = ref("auto");
+    let cancelRequested = false;
 
     const selectedCandidate = ref(null);
     const editSkillsString = ref("");
 
     const toastMessage = ref("");
     const toastType = ref("success");
+
+    // Reusable Tesseract worker
+    let tesseractWorker = null;
+    const getOcrWorker = async () => {
+      if (!window.Tesseract) {
+        throw new Error("Tesseract OCR library failed to load.");
+      }
+      if (!tesseractWorker) {
+        ocrSubMessage.value = "Initializing OCR engine (first time only)...";
+        tesseractWorker = await window.Tesseract.createWorker("eng", 1, {
+          logger: (m) => {
+            if (m.status === "recognizing text" && typeof m.progress === "number") {
+              ocrSubMessage.value = `OCR recognition: ${Math.round(m.progress * 100)}%`;
+            }
+          }
+        });
+      }
+      return tesseractWorker;
+    };
+
+    const cancelScan = () => {
+      cancelRequested = true;
+      uploadStatusMessage.value = "Stopping scan...";
+    };
+
+    // Preprocess image/canvas for sharper OCR (grayscale + mild contrast boost)
+    const preprocessCanvasForOcr = (sourceCanvas) => {
+      const ctx = sourceCanvas.getContext("2d", { willReadFrequently: true });
+      const { width, height } = sourceCanvas;
+      const imgData = ctx.getImageData(0, 0, width, height);
+      const d = imgData.data;
+      const contrast = 1.25;
+      const intercept = 128 * (1 - contrast);
+
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        const enhanced = Math.max(0, Math.min(255, gray * contrast + intercept));
+        d[i] = d[i + 1] = d[i + 2] = enhanced;
+      }
+      ctx.putImageData(imgData, 0, 0);
+      return sourceCanvas;
+    };
+
+    // Load a Blob/File image onto a properly scaled canvas for OCR
+    const imageBlobToCanvas = (blob) => {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(url);
+          let targetW = img.naturalWidth || img.width;
+          let targetH = img.naturalHeight || img.height;
+          // Upscale small images, cap huge images for speed
+          if (targetW < 1400) {
+            const scale = Math.min(2.2, 1600 / targetW);
+            targetW = Math.round(targetW * scale);
+            targetH = Math.round(targetH * scale);
+          } else if (targetW > 2400) {
+            const scale = 2400 / targetW;
+            targetW = Math.round(targetW * scale);
+            targetH = Math.round(targetH * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          resolve(preprocessCanvasForOcr(canvas));
+        };
+        img.onerror = (err) => {
+          URL.revokeObjectURL(url);
+          reject(err);
+        };
+        img.src = url;
+      });
+    };
+
+    // OCR a standalone image File/Blob
+    const ocrImageBlob = async (blob) => {
+      const worker = await getOcrWorker();
+      const canvas = await imageBlobToCanvas(blob);
+      const { data } = await worker.recognize(canvas);
+      return (data && data.text) ? data.text.trim() : "";
+    };
+
+    // Extract text & OCR every scanned/image page of a PDF in browser (supports huge multi-image PDFs!)
+    const scanPdfFile = async (file, fileIndex, totalFiles) => {
+      if (!window.pdfjsLib) {
+        throw new Error("PDF.js failed to load.");
+      }
+      const arrayBuffer = await file.arrayBuffer();
+      const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const numPages = pdf.numPages;
+      const pageTexts = [];
+
+      for (let pageNum = 1; pageNum <= numPages; pageNum++) {
+        if (cancelRequested) break;
+
+        uploadStatusMessage.value = `Scanning ${file.name} (${fileIndex}/${totalFiles}) — Page ${pageNum} of ${numPages}`;
+        ocrProgress.value = Math.round((pageNum / numPages) * 100);
+
+        const page = await pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const nativeText = (textContent.items || [])
+          .map((item) => item.str || "")
+          .join(" ")
+          .replace(/\s{2,}/g, "\n")
+          .trim();
+
+        // Check if page has embedded images
+        let hasImages = false;
+        try {
+          const ops = await page.getOperatorList();
+          const OPS = window.pdfjsLib.OPS;
+          for (let k = 0; k < ops.fnArray.length; k++) {
+            const fn = ops.fnArray[k];
+            if (
+              fn === OPS.paintImageXObject ||
+              fn === OPS.paintInlineImageXObject ||
+              fn === OPS.paintImageMaskXObject
+            ) {
+              hasImages = true;
+              break;
+            }
+          }
+        } catch (_) {
+          hasImages = nativeText.length < 80;
+        }
+
+        let finalPageText = nativeText;
+
+        // If page is image-only, low-text, or contains embedded images with little text, run OCR on rendered page
+        if (nativeText.length < 120 && (hasImages || nativeText.length < 40)) {
+          ocrSubMessage.value = `Running OCR on Page ${pageNum}/${numPages}...`;
+          const viewport = page.getViewport({ scale: 2.0 });
+          const canvas = document.createElement("canvas");
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+          await page.render({ canvasContext: ctx, viewport }).promise;
+          preprocessCanvasForOcr(canvas);
+
+          const worker = await getOcrWorker();
+          const { data } = await worker.recognize(canvas);
+          const ocrText = (data && data.text) ? data.text.trim() : "";
+
+          if (ocrText) {
+            finalPageText = nativeText ? `${nativeText}\n${ocrText}` : ocrText;
+          }
+        }
+
+        pageTexts.push(finalPageText);
+      }
+
+      return pageTexts;
+    };
+
+    // Send extracted text items to backend /api/parse-text
+    const sendExtractedBatch = async (items) => {
+      if (!items.length) return 0;
+      const res = await fetch("/api/parse-text", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items })
+      });
+      const data = await res.json();
+      if (res.ok && data.status === "success") {
+        return data.processed_count || 0;
+      }
+      throw new Error(data.detail || "Failed to parse extracted text");
+    };
 
     // Fetch from SQL Backend
     const fetchCandidates = async () => {
@@ -39,13 +228,13 @@ createApp({
     });
 
     // KPI Computations
-    const shortlistedCount = computed(() => {
-      return candidates.value.filter(c => c.status === "Shortlisted").length;
-    });
+    const shortlistedCount = computed(() =>
+      candidates.value.filter(c => c.status === "Shortlisted").length
+    );
 
-    const interviewingCount = computed(() => {
-      return candidates.value.filter(c => c.status === "Interviewing").length;
-    });
+    const interviewingCount = computed(() =>
+      candidates.value.filter(c => c.status === "Interviewing").length
+    );
 
     const avgExperience = computed(() => {
       if (candidates.value.length === 0) return "0.0";
@@ -61,7 +250,6 @@ createApp({
       const expF = filterExp.value;
 
       return candidates.value.filter(c => {
-        // Query match
         const nameMatch = (c.name || "").toLowerCase().includes(q);
         const titleMatch = (c.title || "").toLowerCase().includes(q);
         const profMatch = (c.profession || "").toLowerCase().includes(q);
@@ -70,13 +258,9 @@ createApp({
         const skillsMatch = (c.skills || []).some(s => s.toLowerCase().includes(q));
         const passQuery = !q || nameMatch || titleMatch || profMatch || emailMatch || locMatch || skillsMatch;
 
-        // Profession filter
         const passProf = (prof === "ALL") || (c.profession === prof);
-
-        // Status match
         const passStatus = (status === "ALL") || (c.status === status);
 
-        // Experience match
         let passExp = true;
         const exp = parseFloat(c.experience_years) || 0;
         if (expF === "0-2") passExp = exp <= 2.0;
@@ -96,10 +280,36 @@ createApp({
       });
     });
 
+    // Expand any .zip files into inner File objects
+    const expandFilesIncludingZip = async (fileList) => {
+      const expanded = [];
+      for (let i = 0; i < fileList.length; i++) {
+        const f = fileList[i];
+        const ext = (f.name.split(".").pop() || "").toLowerCase();
+        if (ext === "zip" && window.JSZip) {
+          uploadStatusMessage.value = `Unpacking archive ${f.name}...`;
+          const zip = await window.JSZip.loadAsync(f);
+          const entries = Object.values(zip.files).filter(e => !e.dir);
+          for (const entry of entries) {
+            const innerName = entry.name.split("/").pop();
+            const innerExt = (innerName.split(".").pop() || "").toLowerCase();
+            if (innerExt === "pdf" || IMAGE_EXTS.has(innerExt) || DOC_EXTS.has(innerExt)) {
+              const blob = await entry.async("blob");
+              expanded.push(new File([blob], innerName, { type: blob.type }));
+            }
+          }
+        } else if (ext === "pdf" || IMAGE_EXTS.has(ext) || DOC_EXTS.has(ext)) {
+          expanded.push(f);
+        }
+      }
+      return expanded;
+    };
+
     // File Upload Handling
     const handleFileSelect = (e) => {
       if (e.target.files.length > 0) {
         uploadFiles(e.target.files);
+        e.target.value = "";
       }
     };
 
@@ -111,43 +321,116 @@ createApp({
     };
 
     const uploadFiles = async (fileList) => {
-      const formData = new FormData();
-      let validCount = 0;
-
-      for (let i = 0; i < fileList.length; i++) {
-        const ext = fileList[i].name.split('.').pop().toLowerCase();
-        if (['pdf', 'docx', 'doc', 'txt'].includes(ext)) {
-          formData.append("files", fileList[i]);
-          validCount++;
-        }
-      }
-
-      if (validCount === 0) {
-        showToast("Please upload PDF, DOCX, or TXT files", "error");
-        return;
-      }
-
+      cancelRequested = false;
       isUploading.value = true;
-      uploadStatusMessage.value = `Scraping & storing ${validCount} CV${validCount > 1 ? 's' : ''} into SQL database...`;
+      ocrProgress.value = 0;
+      ocrSubMessage.value = "";
+
+      let totalProcessed = 0;
 
       try {
-        const res = await fetch("/api/upload", {
-          method: "POST",
-          body: formData
-        });
-        const result = await res.json();
+        const allFiles = await expandFilesIncludingZip(fileList);
+        if (allFiles.length === 0) {
+          showToast("Please upload PDF, Image (JPG/PNG/WEBP), DOCX, TXT, or ZIP files", "error");
+          return;
+        }
 
-        if (res.ok && result.status === "success") {
-          showToast(`Successfully scraped and stored ${result.processed_count} candidate(s)!`, "success");
-          await fetchCandidates();
+        const docFiles = [];
+        const scanFiles = [];
+        for (const f of allFiles) {
+          const ext = (f.name.split(".").pop() || "").toLowerCase();
+          if (DOC_EXTS.has(ext)) {
+            docFiles.push(f);
+          } else {
+            scanFiles.push(f);
+          }
+        }
+
+        // 1. Upload DOCX/TXT directly to backend
+        if (docFiles.length > 0 && !cancelRequested) {
+          uploadStatusMessage.value = `Uploading & parsing ${docFiles.length} Word/Text CV(s)...`;
+          const formData = new FormData();
+          docFiles.forEach((f) => formData.append("files", f));
+          formData.append("split_mode", pdfSplitMode.value);
+
+          const res = await fetch("/api/upload", { method: "POST", body: formData });
+          const result = await res.json();
+          if (res.ok && result.status === "success") {
+            totalProcessed += result.processed_count || 0;
+            await fetchCandidates();
+          }
+        }
+
+        // 2. Scan Images & Multi-Image PDFs via client-side PDF.js + Tesseract.js OCR
+        for (let i = 0; i < scanFiles.length; i++) {
+          if (cancelRequested) break;
+          const file = scanFiles[i];
+          const ext = (file.name.split(".").pop() || "").toLowerCase();
+
+          if (IMAGE_EXTS.has(ext)) {
+            uploadStatusMessage.value = `OCR Scanning Image ${i + 1} of ${scanFiles.length}: ${file.name}`;
+            ocrProgress.value = Math.round(((i + 1) / scanFiles.length) * 100);
+            try {
+              const text = await ocrImageBlob(file);
+              if (text) {
+                const count = await sendExtractedBatch([{ filename: file.name, text }]);
+                totalProcessed += count;
+                if ((i + 1) % 3 === 0 || i === scanFiles.length - 1) {
+                  await fetchCandidates();
+                }
+              }
+            } catch (err) {
+              console.error(`OCR error on ${file.name}:`, err);
+            }
+          } else if (ext === "pdf") {
+            try {
+              const pages = await scanPdfFile(file, i + 1, scanFiles.length);
+              if (pages.length > 0) {
+                uploadStatusMessage.value = `Extracting structured candidate data from ${file.name}...`;
+                // Send in chunks of 25 pages for huge PDFs to stay well under Vercel payload limits
+                if (pdfSplitMode.value === "single") {
+                  const count = await sendExtractedBatch([{
+                    filename: file.name,
+                    pages,
+                    split_mode: "single"
+                  }]);
+                  totalProcessed += count;
+                } else {
+                  const chunkSize = 25;
+                  for (let start = 0; start < pages.length; start += chunkSize) {
+                    const chunk = pages.slice(start, start + chunkSize);
+                    const chunkLabel = pages.length > chunkSize
+                      ? `${file.name} [Batch ${Math.floor(start / chunkSize) + 1}]`
+                      : file.name;
+                    const count = await sendExtractedBatch([{
+                      filename: chunkLabel,
+                      pages: chunk,
+                      split_mode: pdfSplitMode.value
+                    }]);
+                    totalProcessed += count;
+                    await fetchCandidates();
+                  }
+                }
+              }
+            } catch (err) {
+              console.error(`PDF scan error on ${file.name}:`, err);
+            }
+          }
+        }
+
+        await fetchCandidates();
+        if (cancelRequested) {
+          showToast(`Scan stopped. Saved ${totalProcessed} candidate(s) so far.`, "success");
         } else {
-          showToast(result.detail || "Error during upload", "error");
+          showToast(`Successfully scanned and stored ${totalProcessed} candidate profile(s)!`, "success");
         }
       } catch (err) {
-        console.error("Upload error:", err);
-        showToast("Network error during upload", "error");
+        console.error("Upload/Scan error:", err);
+        showToast(err.message || "Error during scanning/upload", "error");
       } finally {
         isUploading.value = false;
+        ocrProgress.value = 0;
+        ocrSubMessage.value = "";
       }
     };
 
@@ -240,9 +523,28 @@ createApp({
       }
     };
 
+    const loadSampleCVs = async () => {
+      isUploading.value = true;
+      uploadStatusMessage.value = "Scraping sample CVs and saving into SQL database...";
+      try {
+        const res = await fetch("/api/load-samples", { method: "POST" });
+        const data = await res.json();
+        if (data.status === "success") {
+          showToast(data.message, "success");
+          await fetchCandidates();
+        } else {
+          showToast("Failed to load sample CVs", "error");
+        }
+      } catch (err) {
+        showToast("Error connecting to server", "error");
+      } finally {
+        isUploading.value = false;
+      }
+    };
+
     const exportMasterExcel = () => {
       if (candidates.value.length === 0) {
-        showToast("No candidates to export", "error");
+        showToast("No candidates in SQL database to export", "error");
         return;
       }
       let url = "/api/export/excel";
@@ -250,7 +552,7 @@ createApp({
         url += `?status=${encodeURIComponent(filterStatus.value)}`;
       }
       window.open(url, "_blank");
-      showToast("Generating and downloading Master Excel sheet...", "success");
+      showToast("Generating comprehensive 2-Sheet Excel export...", "success");
     };
 
     const getScoreColor = (score) => {
@@ -294,7 +596,7 @@ createApp({
       toastType.value = type;
       setTimeout(() => {
         toastMessage.value = "";
-      }, 3500);
+      }, 4000);
     };
 
     return {
@@ -307,6 +609,9 @@ createApp({
       isDragging,
       isUploading,
       uploadStatusMessage,
+      ocrSubMessage,
+      ocrProgress,
+      pdfSplitMode,
       selectedCandidate,
       editSkillsString,
       toastMessage,
@@ -317,11 +622,13 @@ createApp({
       filteredCandidates,
       handleFileSelect,
       handleDrop,
+      cancelScan,
       updateCandidateStatus,
       openDrawer,
       saveCandidate,
       deleteCandidate,
       clearAllCandidates,
+      loadSampleCVs,
       exportMasterExcel,
       getScoreColor,
       getStatusBadgeStyle,

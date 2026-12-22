@@ -7,3 +7,7 @@ __pycache__/
 .vercel
 node_modules/
 cpanel_hr_dashboard_deploy.zip
+exports/*.xlsx
+uploads/*
+!uploads/.gitkeep
+!exports/.gitkeep

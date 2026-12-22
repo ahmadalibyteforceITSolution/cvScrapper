@@ -10,6 +10,12 @@
   <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
   <!-- Lucide Icons -->
   <script src="https://unpkg.com/lucide@latest"></script>
+  <!-- PDF.js for client-side multi-image PDF rendering & text extraction -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <!-- Tesseract.js v5 for client-side Image & Scanned PDF OCR -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <!-- JSZip for direct ZIP archive CV scanning -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
   <link rel="stylesheet" href="styles.css">
   <script>
     tailwind.config = {
@@ -52,6 +58,11 @@
 
         <!-- Action buttons -->
         <div class="flex items-center space-x-3">
+          <button @click="loadSampleCVs" class="inline-flex items-center space-x-1.5 px-3.5 py-2 text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-200 rounded-lg transition-colors shadow-sm">
+            <svg class="w-4 h-4 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path></svg>
+            <span>Load Sample CVs</span>
+          </button>
+
           <button @click="exportMasterExcel" :disabled="candidates.length === 0" class="inline-flex items-center space-x-1.5 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg transition-colors shadow-sm">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
             <span>Export Master Excel</span>
@@ -122,34 +133,50 @@
         @drop.prevent="handleDrop"
         :class="['bg-white rounded-2xl border-2 border-dashed p-8 text-center transition-all duration-200 relative', isDragging ? 'border-brand-600 bg-brand-50/50 scale-[1.01]' : 'border-slate-300 hover:border-brand-500']"
       >
-        <input type="file" ref="fileInput" @change="handleFileSelect" multiple accept=".pdf,.docx,.doc,.txt" class="hidden">
+        <input type="file" ref="fileInput" @change="handleFileSelect" multiple accept=".pdf,.docx,.doc,.txt,.jpg,.jpeg,.png,.webp,.bmp,.tif,.tiff,.zip" class="hidden">
         
-        <div class="max-w-md mx-auto space-y-3">
+        <div class="max-w-xl mx-auto space-y-3">
           <div class="w-16 h-16 mx-auto bg-brand-50 text-brand-600 rounded-2xl flex items-center justify-center shadow-sm">
             <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
           </div>
           <div>
-            <h3 class="text-base font-bold text-slate-900">Upload Multiple or Single CVs</h3>
-            <p class="text-xs text-slate-500 mt-1">Upload candidate resumes in <b>PDF</b> or <b>Word (.docx, .doc)</b>. The system automatically scrapes all contact info, work history, skills, and credentials directly into the SQL database.</p>
+            <h3 class="text-base font-bold text-slate-900">Upload CVs, Scanned Images, Multi-Image PDFs or ZIP</h3>
+            <p class="text-xs text-slate-500 mt-1">Supports <b>PDF</b> (text &amp; multi-image scanned PDFs), <b>Images (.jpg, .png, .webp, .tiff)</b>, <b>Word (.docx, .doc)</b>, and <b>.zip</b> archives with automatic OCR scanning &amp; structured data extraction.</p>
           </div>
           
-          <div class="pt-2">
+          <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
             <button type="button" @click="$refs.fileInput.click()" class="px-5 py-2.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition-all">
-              Choose CV Files to Upload
+              Choose CV / Image / PDF / ZIP Files
             </button>
+            <div class="flex items-center space-x-1.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">
+              <label class="text-[11px] font-semibold text-slate-600">Multi-Image PDF Mode:</label>
+              <select v-model="pdfSplitMode" class="text-xs bg-transparent font-medium text-slate-800 focus:outline-none">
+                <option value="auto">Auto-Detect Multi-CV (Recommended)</option>
+                <option value="per_page">Each Page / Image = Separate CV</option>
+                <option value="single">Merge All Pages into 1 CV</option>
+              </select>
+            </div>
           </div>
 
-          <div class="flex items-center justify-center gap-4 text-[11px] text-slate-400 pt-1">
-            <span class="flex items-center gap-1">✓ Full Data Scraping</span>
-            <span class="flex items-center gap-1">✓ Multiple CVs at once</span>
+          <div class="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-400 pt-1">
+            <span class="flex items-center gap-1">✓ Image OCR Scan</span>
+            <span class="flex items-center gap-1">✓ Multi-Image PDF Scan</span>
+            <span class="flex items-center gap-1">✓ ZIP Batch Scan</span>
             <span class="flex items-center gap-1">✓ Real SQL Database</span>
           </div>
         </div>
 
-        <!-- Upload Spinner Overlay -->
-        <div v-if="isUploading" class="absolute inset-0 bg-white/90 backdrop-blur-sm rounded-2xl flex flex-col items-center justify-center space-y-3 z-20">
+        <!-- Upload / OCR Progress Overlay -->
+        <div v-if="isUploading" class="absolute inset-0 bg-white/95 backdrop-blur-sm rounded-2xl flex flex-col items-center justify-center space-y-3 z-20 px-6">
           <div class="w-10 h-10 border-4 border-brand-200 border-t-brand-600 rounded-full animate-spin"></div>
-          <p class="text-sm font-semibold text-slate-700">{{ uploadStatusMessage }}</p>
+          <p class="text-sm font-semibold text-slate-800">{{ uploadStatusMessage }}</p>
+          <div v-if="ocrProgress > 0" class="w-full max-w-md bg-slate-200 rounded-full h-2 overflow-hidden">
+            <div class="bg-brand-600 h-2 rounded-full transition-all duration-200" :style="{ width: ocrProgress + '%' }"></div>
+          </div>
+          <p v-if="ocrSubMessage" class="text-xs text-slate-500">{{ ocrSubMessage }}</p>
+          <button type="button" @click="cancelScan" class="px-3 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-50 border border-rose-200 rounded-lg">
+            Stop Scan
+          </button>
         </div>
       </div>
 
@@ -489,6 +516,12 @@
                 </div>
               </div>
             </div>
+
+            <!-- Raw OCR / Scanned Text -->
+            <details v-if="selectedCandidate.raw_text" class="bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <summary class="text-xs font-semibold text-slate-700 cursor-pointer">View Raw Scanned / OCR Text</summary>
+              <pre class="mt-2 text-[11px] text-slate-600 whitespace-pre-wrap max-h-56 overflow-y-auto font-mono">{{ selectedCandidate.raw_text }}</pre>
+            </details>
           </div>
         </div>
 

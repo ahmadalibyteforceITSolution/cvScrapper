@@ -3,18 +3,25 @@ import shutil
 import uuid
 import re
 from typing import List, Optional, Any, Dict
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from backend.parser import parse_cv_file
+from backend.parser import (
+    parse_cv_file,
+    parse_cv_file_multi,
+    parse_cv_text,
+    split_multi_cv_pages,
+    IMAGE_EXTENSIONS
+)
 from backend.exporter import (
     export_candidates_to_excel,
     export_single_candidate_docx,
     export_single_candidate_pdf
 )
+from backend.sample_generator import generate_sample_files
 import backend.database as db
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -23,14 +30,17 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if os.getenv("VERCEL"):
     UPLOAD_DIR = "/tmp/uploads"
     EXPORT_DIR = "/tmp/exports"
+    SAMPLE_DIR = "/tmp/sample_cvs"
 else:
     UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
     EXPORT_DIR = os.path.join(BASE_DIR, "exports")
+    SAMPLE_DIR = os.path.join(BASE_DIR, "sample_cvs")
 
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs(EXPORT_DIR, exist_ok=True)
+os.makedirs(SAMPLE_DIR, exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
 
 app = FastAPI(title="HR CV Intelligence & Rearrangement Dashboard", version="2.0.0")
@@ -42,6 +52,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.on_event("startup")
+def on_startup():
+    """Ensure SQL database tables and columns are initialized on boot."""
+    try:
+        db.init_db()
+        print("SQL Database successfully initialized.")
+    except Exception as e:
+        print(f"Warning: Database init failed: {e}")
 
 
 class CandidateUpdateModel(BaseModel):
@@ -98,22 +118,84 @@ def clear_all():
     return {"status": "success", "message": "All candidates cleared from SQL database"}
 
 
-@app.post("/api/upload")
-async def upload_cvs(files: List[UploadFile] = File(...)):
+class ParseTextItem(BaseModel):
+    filename: str
+    text: Optional[str] = ""
+    pages: Optional[List[str]] = None
+    split_mode: Optional[str] = "auto"
+    links: Optional[Dict[str, str]] = None
+
+
+class ParseTextBatchModel(BaseModel):
+    items: List[ParseTextItem]
+
+
+@app.post("/api/parse-text")
+def parse_extracted_text(payload: ParseTextBatchModel):
     """
-    Handle single or multiple CV uploads (PDF, DOCX, TXT),
-    scrape & extract candidate profile information, and store in SQL database.
+    Accept client-side OCR / PDF.js extracted text (from images or multi-image PDFs),
+    smartly split/parse candidate profiles, and store them in SQL database.
+    """
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="No text items provided")
+
+    processed_candidates = []
+    for item in payload.items:
+        try:
+            if item.pages and len(item.pages) > 0:
+                grouped = split_multi_cv_pages(
+                    item.pages,
+                    item.filename or "scanned.pdf",
+                    split_mode=item.split_mode or "auto"
+                )
+                for g in grouped:
+                    profile = parse_cv_text(
+                        g["text"],
+                        filename=g["filename"],
+                        embedded_links=item.links if len(grouped) == 1 else None
+                    )
+                    created = db.add_candidate(profile)
+                    if created:
+                        processed_candidates.append(created)
+            elif item.text and item.text.strip():
+                profile = parse_cv_text(
+                    item.text,
+                    filename=item.filename or "scanned_cv.jpg",
+                    embedded_links=item.links
+                )
+                created = db.add_candidate(profile)
+                if created:
+                    processed_candidates.append(created)
+        except Exception as e:
+            print(f"Error parsing extracted text for {item.filename}: {e}")
+
+    return {
+        "status": "success",
+        "processed_count": len(processed_candidates),
+        "candidates": processed_candidates
+    }
+
+
+@app.post("/api/upload")
+async def upload_cvs(
+    files: List[UploadFile] = File(...),
+    split_mode: str = Form("auto")
+):
+    """
+    Handle single or multiple CV uploads (PDF, DOCX, TXT, and scanned Images),
+    scrape & extract all candidate profile information, and store in SQL database.
     """
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded")
 
+    allowed_exts = {".pdf", ".docx", ".doc", ".txt"} | IMAGE_EXTENSIONS
     processed_candidates = []
 
     for file in files:
         original_name = file.filename or f"cv_{uuid.uuid4().hex[:6]}.pdf"
         file_ext = os.path.splitext(original_name)[1].lower()
 
-        if file_ext not in [".pdf", ".docx", ".doc", ".txt"]:
+        if file_ext not in allowed_exts:
             continue
 
         unique_filename = f"{uuid.uuid4().hex[:6]}_{original_name}"
@@ -123,11 +205,11 @@ async def upload_cvs(files: List[UploadFile] = File(...)):
             shutil.copyfileobj(file.file, buffer)
 
         try:
-            profile = parse_cv_file(saved_path)
-            profile["filename"] = original_name
-            created = db.add_candidate(profile)
-            if created:
-                processed_candidates.append(created)
+            profiles = parse_cv_file_multi(saved_path, original_name=original_name, split_mode=split_mode)
+            for profile in profiles:
+                created = db.add_candidate(profile)
+                if created:
+                    processed_candidates.append(created)
         except Exception as e:
             print(f"Error parsing {original_name}: {e}")
 
@@ -138,8 +220,38 @@ async def upload_cvs(files: List[UploadFile] = File(...)):
     }
 
 
+@app.post("/api/load-samples")
+def load_sample_cvs():
+    """
+    Generate realistic sample CVs (PDF & DOCX), scrape all data from them,
+    and persist into the SQL database.
+    """
+    sample_files = generate_sample_files(SAMPLE_DIR)
+    loaded_candidates = []
+
+    for file_path in sample_files:
+        try:
+            profile = parse_cv_file(file_path)
+            created = db.add_candidate(profile)
+            if created:
+                loaded_candidates.append(created)
+        except Exception as e:
+            print(f"Error loading sample {file_path}: {e}")
+
+    return {
+        "status": "success",
+        "message": f"Successfully loaded and scraped {len(loaded_candidates)} sample CV profiles into SQL database",
+        "candidates": loaded_candidates
+    }
+
+
 @app.get("/api/export/excel")
 def export_excel(status: Optional[str] = None):
+    """
+    Export all candidates (or filtered by status) to a comprehensive multi-sheet Excel file.
+    - Sheet 1: Candidates Overview
+    - Sheet 2: Complete Scraped Details
+    """
     candidates = db.get_all_candidates()
     if status and status.lower() != "all":
         candidates = [c for c in candidates if c.get("status", "").lower() == status.lower()]

@@ -167,7 +167,7 @@ def add_candidate(profile: Dict[str, Any]) -> Dict[str, Any]:
             profile.get("status", "New"),
             int(profile.get("match_score", 0)),
             profile.get("filename", ""),
-            profile.get("raw_text_preview", "") or profile.get("raw_text", "")
+            profile.get("raw_text", "") or profile.get("raw_text_preview", "")
         )
         
         cursor.execute(sql, params)
