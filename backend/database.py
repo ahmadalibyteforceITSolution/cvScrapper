@@ -1,6 +1,7 @@
 import os
 import json
 import uuid
+import shutil
 import sqlite3
 import ssl
 from urllib.parse import urlparse
@@ -25,11 +26,19 @@ DB_PASS = os.getenv("DB_PASS", "")
 DB_NAME = os.getenv("DB_NAME", "hr_cv_db")
 DB_PORT = int(os.getenv("DB_PORT", 3306))
 
-# On Vercel without external DB, serverless filesystem is read-only except /tmp
+BUNDLED_SQLITE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hr_dashboard.sqlite3")
+
+# On Vercel without external DB, serverless filesystem is read-only except /tmp.
+# Auto-seed /tmp/hr_dashboard.sqlite3 from the bundled hr_dashboard.sqlite3 so live data shows immediately!
 if os.getenv("VERCEL"):
     SQLITE_PATH = "/tmp/hr_dashboard.sqlite3"
+    if not os.path.exists(SQLITE_PATH) and os.path.exists(BUNDLED_SQLITE_PATH):
+        try:
+            shutil.copy2(BUNDLED_SQLITE_PATH, SQLITE_PATH)
+        except Exception as e:
+            print(f"Seed copy warning: {e}")
 else:
-    SQLITE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hr_dashboard.sqlite3")
+    SQLITE_PATH = BUNDLED_SQLITE_PATH
 
 
 def get_connection():
@@ -61,6 +70,11 @@ def get_connection():
             autocommit=True
         )
     else:
+        if os.getenv("VERCEL") and not os.path.exists(SQLITE_PATH) and os.path.exists(BUNDLED_SQLITE_PATH):
+            try:
+                shutil.copy2(BUNDLED_SQLITE_PATH, SQLITE_PATH)
+            except Exception:
+                pass
         conn = sqlite3.connect(SQLITE_PATH)
         conn.row_factory = sqlite3.Row
         return conn
