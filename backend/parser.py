@@ -154,7 +154,9 @@ TITLE_DISALLOWED_WORDS = {
     "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
     "lahore", "karachi", "islamabad", "rawalpindi", "faisalabad", "multan", "sahiwal", "pakistan",
     "dubai", "uae", "saudi", "arabia", "riyadh", "london", "uk", "usa", "dha", "phase", "town", "city",
-    "road", "street", "house", "block", "sector", "colony", "garden", "park", "society"
+    "road", "street", "house", "block", "sector", "colony", "garden", "park", "society",
+    "site", "measurement", "analysis", "management", "construction", "design", "drawing", "drawings",
+    "planning", "supervision", "estimation", "surveying", "modeling", "visualization", "drafting"
 }
 
 MONTH_PATTERN = r'(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
@@ -444,8 +446,8 @@ def extract_email(text: str) -> Optional[str]:
     match = re.search(r'[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z]{2,}(?:\.[a-zA-Z]{2,})?', normalized)
     if match:
         email = match.group(0).strip().rstrip('.,;:')
-        # Fix common OCR typo in gmail
-        email = re.sub(r'@gmai[1l]\.com$', '@gmail.com', email, flags=re.I)
+        # Fix common OCR typos in gmail
+        email = re.sub(r'@gma[ij1l]{1,3}\.com$', '@gmail.com', email, flags=re.I)
         return email.lower()
     return None
 
@@ -474,6 +476,8 @@ def extract_phone(text: str) -> Optional[str]:
         if 10 <= len(digits) <= 15:
             # Avoid matching year ranges like 2019-2021 or CNIC (13 digits with 5-7-1 dashes)
             if re.match(r'^\d{5}-\d{7}-\d$', m.strip()):
+                continue
+            if re.search(r'\b(?:19|20)\d\d\s*[-–]\s*(?:19|20)\d\d\b', m):
                 continue
             if digits.startswith(("19", "20")) and len(digits) == 8:
                 continue
